@@ -24,12 +24,18 @@
     "build:linux:dir": "electron-vite build && electron-builder --linux --dir --config electron-builder.config.mjs --publish never",
     "build:win": "electron-vite build && electron-builder --win --config electron-builder.config.mjs --publish never",
     "build:dir": "electron-vite build && electron-builder --dir --config electron-builder.config.mjs --publish never",
+    "build:mobile:web": "vite build --config vite.mobile.config.ts",
+    "cap:sync": "npm run build:mobile:web && npx cap sync android",
+    "cap:open": "npx cap open android",
     "preview": "electron-vite preview",
     "install:linux": "bash scripts/build-linux-dir.sh && bash scripts/install-linux.sh",
     "test:e2e": "tsx scripts/tests/source-empty-typing.e2e.test.ts && tsx scripts/tests/mode-switch-scroll.e2e.test.ts && tsx scripts/tests/caret-alignment.e2e.test.ts && tsx scripts/tests/inline-math-lazy.e2e.test.ts && tsx scripts/tests/inline-math-scroll.e2e.test.ts && tsx scripts/tests/export-hydrate.e2e.test.ts && tsx scripts/tests/math-layout.e2e.test.ts && tsx scripts/tests/math-syntax-scoped.e2e.test.ts && tsx scripts/tests/visual-host-dom.e2e.test.ts && tsx scripts/tests/mode-switch-large.e2e.test.ts && tsx scripts/tests/mode-switch-incremental.e2e.test.ts && tsx scripts/tests/formula-height-idle.e2e.test.ts && tsx scripts/tests/scroll-endpoints.e2e.test.ts && tsx scripts/tests/table-ui.e2e.test.ts && tsx scripts/tests/code-block-glass.e2e.test.ts && tsx scripts/tests/lazy-load-multi-position.e2e.test.ts && tsx scripts/tests/post-release-multi-position.e2e.test.ts"
   },
   "dependencies": {
     "@aarkue/tiptap-math-extension": "^1.4.0",
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.1.1",
     "@tiptap/core": "^2.11.5",
     "@tiptap/extension-code-block-lowlight": "^2.11.5",
     "@tiptap/extension-image": "^2.11.5",
@@ -57,6 +63,7 @@
     "unified": "^11.0.5"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.1.1",
     "@types/node": "^22.10.2",
     "@types/pngjs": "^6.0.5",
     "@types/react": "^18.3.12",

@@ -99,10 +99,12 @@ export interface WindowDocumentState {
   dirty: boolean;
 }
 
+export type AppPlatform = NodeJS.Platform | 'android' | 'ios' | 'web';
+
 export interface AppInfo {
   name: string;
   version: string;
-  platform: NodeJS.Platform;
+  platform: AppPlatform;
 }
 
 export interface UpdateCheckResult {
@@ -152,6 +154,7 @@ export interface MarkdownEditorApi {
   saveImage: (payload: SaveImagePayload) => Promise<SavedImage>;
   chooseImageDirectory: () => Promise<string | null>;
   getPathForFile?: (file: unknown) => string;
+  resolveImageSource?: (source: string, documentPath: string | null) => string;
   openExternal: (url: string) => Promise<void>;
   exportClipboardDebug: () => Promise<string | null>;
   exportAsPdf: (payload: ExportDocumentPayload) => Promise<boolean>;

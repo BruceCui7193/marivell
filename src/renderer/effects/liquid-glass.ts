@@ -46,6 +46,10 @@ export const LIQUID_GLASS_SURFACE_SELECTOR = [
   '.code-block-node__toolbar',
   '.math-completion',
   '.app-exporting',
+  '.mobile-header',
+  '.mobile-format-bar',
+  '.mobile-more-sheet',
+  '.mobile-link-sheet',
 ].join(',');
 
 const LIQUID_GLASS_ANIMATED_SURFACE_SELECTOR = [
@@ -59,6 +63,8 @@ const LIQUID_GLASS_ANIMATED_SURFACE_SELECTOR = [
   '.settings-dialog',
   '.search-panel',
   '.math-completion',
+  '.mobile-more-sheet',
+  '.mobile-link-sheet',
 ].join(',');
 
 const LIQUID_GLASS_CONTAINER_SELECTOR = [
@@ -289,7 +295,7 @@ function isSurfaceVisible(element: HTMLElement): boolean {
   if (!element.isConnected) {
     return false;
   }
-  if (element.matches('.is-closed, .is-hidden, .is-source-hidden')) {
+  if (element.matches('.is-closed, .is-hidden, .is-source-hidden, .is-closing, .is-dragging')) {
     return false;
   }
   if (element.closest('.code-block-node--placeholder')) {
@@ -799,6 +805,8 @@ function startObservers(): void {
   }
 
   window.addEventListener('resize', scheduleAllSurfaces);
+  window.addEventListener('marivell:keyboard-change', scheduleAllSurfaces);
+  window.visualViewport?.addEventListener('resize', scheduleAllSurfaces);
 
   state.mutationObserver = new MutationObserver((records) => {
     if (mutationNeedsReconcile(records)) {
@@ -838,6 +846,8 @@ function startObservers(): void {
 
 function stopObservers(): void {
   window.removeEventListener('resize', scheduleAllSurfaces);
+  window.removeEventListener('marivell:keyboard-change', scheduleAllSurfaces);
+  window.visualViewport?.removeEventListener('resize', scheduleAllSurfaces);
   state.mutationObserver?.disconnect();
   state.mutationObserver = null;
   state.resizeObserver?.disconnect();

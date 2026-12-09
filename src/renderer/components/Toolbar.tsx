@@ -690,10 +690,10 @@ function Toolbar({
           return false;
         }
 
-        tr = tr.replaceSelectionWith(referenceNode, false);
+        tr.replaceSelectionWith(referenceNode, false);
 
         if (selectionEmpty) {
-          tr = tr.insert(tr.doc.content.size, definitionNode);
+          tr.insert(tr.doc.content.size, definitionNode);
         } else {
           const paragraphNode = state.schema.nodes.paragraph?.create();
 
@@ -702,12 +702,10 @@ function Toolbar({
           }
 
           const insertAfter = state.selection.$to.after(1);
-          tr = tr.insert(tr.mapping.map(insertAfter), [paragraphNode, definitionNode]);
+          tr.insert(tr.mapping.map(insertAfter), [paragraphNode, definitionNode]);
         }
 
-        if (dispatch) {
-          dispatch(tr.scrollIntoView());
-        }
+        tr.scrollIntoView();
 
         return true;
       })
@@ -738,11 +736,8 @@ function Toolbar({
           return false;
         }
 
-        tr = tr.replaceSelectionWith(codeBlockNode, false);
-
-        if (dispatch) {
-          dispatch(tr.scrollIntoView());
-        }
+        tr.replaceSelectionWith(codeBlockNode, false);
+        tr.scrollIntoView();
 
         return true;
       })

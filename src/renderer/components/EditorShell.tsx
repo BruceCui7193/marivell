@@ -20,6 +20,8 @@ import type { ExportDocumentPayload, OpenedFolder, SavedDocument, ThemeMode } fr
 import type { DocumentStats, EditorDocumentState } from '../App';
 import type { GlassEffect, ThemePalette } from '../theme';
 import Toolbar from './Toolbar';
+import MobileToolbar from './MobileToolbar';
+import { isAndroidRuntime, isTouchDevice, useIsMobileLayout } from '../platform';
 import StatusBar from './StatusBar';
 import Sidebar from './Sidebar';
 import SourceEditor, { type SourceCursorInfo } from './SourceEditor';
@@ -247,6 +249,11 @@ function getImageSourcePath(file: unknown): string | null {
 }
 
 function resolveImageSource(source: string, documentPath: string | null): string {
+  const customResolver = window.markdownEditor?.resolveImageSource;
+  if (customResolver) {
+    return customResolver(source, documentPath);
+  }
+
   const trimmed = source.trim();
   if (!trimmed) {
     return '';
@@ -833,12 +840,9 @@ function focusWritableDocumentEnd(editor: TiptapEditor): void {
       }
 
       const insertPos = state.doc.content.size;
-      tr = tr.insert(insertPos, paragraphNode);
-      tr = tr.setSelection(TextSelection.create(tr.doc, tr.doc.content.size - 1));
-
-      if (dispatch) {
-        dispatch(tr.scrollIntoView());
-      }
+      tr.insert(insertPos, paragraphNode);
+      tr.setSelection(TextSelection.create(tr.doc, tr.doc.content.size - 1));
+      tr.scrollIntoView();
 
       return true;
     })
@@ -1167,10 +1171,14 @@ export default function EditorShell({
   const heightMeasurementResumeTimerRef = useRef<IdleHandle | null>(null);
   const lastAnchorRestoredScrollTopRef = useRef<number | null>(null);
   const keepAtBottomRef = useRef(false);
+  const isMobileLayout = useIsMobileLayout();
   const [toolbarVisible, setToolbarVisible] = useState(() => {
     return window.localStorage.getItem('markdown-editor-toolbar') !== 'hidden';
   });
   const [sidebarVisible, setSidebarVisible] = useState(() => {
+    if (typeof window !== 'undefined' && (window.innerWidth <= 768 || isAndroidRuntime())) {
+      return false;
+    }
     return window.localStorage.getItem('markdown-editor-sidebar') !== 'hidden';
   });
   const [sidebarTab, setSidebarTab] = useState<'files' | 'outline'>('files');
@@ -1723,7 +1731,9 @@ export default function EditorShell({
       armSkipNextDocChange();
 
       ensureEditableSelectionAtDocumentStart(nextEditor);
-      nextEditor.commands.focus('start');
+      if (!isAndroidRuntime() && !isTouchDevice()) {
+        nextEditor.commands.focus('start');
+      }
     },
     onSelectionUpdate: ({ editor: nextEditor }) => {
       if (isInlineMathSelectionNearby(nextEditor)) {
@@ -4302,7 +4312,10 @@ export default function EditorShell({
           return;
         }
 
-        input.focus({ preventScroll: true });
+        const suppressAutoFocus = isMobileLayout || isTouchDevice();
+        if (!suppressAutoFocus) {
+          input.focus({ preventScroll: true });
+        }
         const savedScroll = pendingScrollRestoreRef.current;
         if (
           savedScroll != null &&
@@ -4337,7 +4350,9 @@ export default function EditorShell({
         const selection = pendingSourceSelectionRef.current;
         if (selection) {
           suppressSourceSelectRef.current = true;
-          input.setSelectionRange(selection.start, selection.end);
+          if (!suppressAutoFocus || window.document.activeElement === input) {
+            input.setSelectionRange(selection.start, selection.end);
+          }
           sourceSelectionRef.current = selection;
           queueSourcePreview(sourceDraftRef.current, selection);
           window.setTimeout(() => {
@@ -4360,7 +4375,7 @@ export default function EditorShell({
       });
       return;
     }
-  }, [document.markdown, queueSourcePreview, sourceMode]);
+  }, [document.markdown, isMobileLayout, queueSourcePreview, sourceMode]);
 
   useLayoutEffect(() => {
     if (sourceMode || !editor) {
@@ -4596,14 +4611,18 @@ export default function EditorShell({
         return;
       }
 
+      const suppressAutoFocus = isMobileLayout || isTouchDevice();
+
       if (sourceModeRef.current) {
         const input = sourceTextareaRef.current;
         if (!input) {
           return;
         }
 
-        input.focus({ preventScroll: true });
-        input.setSelectionRange(0, 0);
+        if (!suppressAutoFocus) {
+          input.focus({ preventScroll: true });
+          input.setSelectionRange(0, 0);
+        }
         input.scrollTop = 0;
         sourceSelectionRef.current = { start: 0, end: 0 };
         startupCaretPlacedRef.current = true;
@@ -4614,7 +4633,9 @@ export default function EditorShell({
         return;
       }
 
-      editor.chain().focus('start').run();
+      if (!suppressAutoFocus) {
+        editor.chain().focus('start').run();
+      }
 
       // Restore saved scroll position if available; otherwise scroll to top.
       const savedScroll = pendingScrollRestoreRef.current;
@@ -4634,7 +4655,7 @@ export default function EditorShell({
       }
       startupCaretPlacedRef.current = true;
     });
-  }, [editor, loadingExternalDocument, sourceMode]);
+  }, [editor, isMobileLayout, loadingExternalDocument, sourceMode]);
 
   const searchMatches = useMemo<Array<SourceSearchMatch | VisualSearchMatch>>(() => {
     if (!searchOpen || !searchQuery) {
@@ -5083,6 +5104,12 @@ export default function EditorShell({
     }
 
     if (!currentSourceMode) {
+      if (
+        (isMobileLayout || isTouchDevice()) &&
+        window.document.activeElement instanceof HTMLElement
+      ) {
+        window.document.activeElement.blur();
+      }
       pendingVisualSelectionRestoreRef.current = false;
       if (editor) {
         const currentVisualSelection = editor.state.selection;
@@ -6177,44 +6204,119 @@ export default function EditorShell({
     };
   }, [editor, jumpToFootnoteDefinition]);
 
+  useEffect(() => {
+    const onAndroidBack = (event: Event) => {
+      if (event.defaultPrevented) {
+        return;
+      }
+      if (contextMenu) {
+        event.preventDefault();
+        closeContextMenu();
+        return;
+      }
+      if (gotoLineOpen) {
+        event.preventDefault();
+        setGotoLineOpen(false);
+        return;
+      }
+      if (searchOpen) {
+        event.preventDefault();
+        closeSearchPanel();
+        return;
+      }
+      if (isMobileLayout && sidebarVisible) {
+        event.preventDefault();
+        setSidebarVisible(false);
+      }
+    };
+    window.addEventListener('marivell:android-back', onAndroidBack);
+    return () => window.removeEventListener('marivell:android-back', onAndroidBack);
+  }, [closeContextMenu, closeSearchPanel, contextMenu, gotoLineOpen, isMobileLayout, searchOpen, sidebarVisible]);
+
   return (
     <div className="app-shell" data-theme={resolvedTheme} data-color-scheme={themePalette}>
-      <Toolbar
-        editor={editor}
-        onInsertImage={handleInsertImage}
-        onNewWindow={onCreateDocument}
-        onOpen={onOpenDocument}
-        onOpenFolder={onOpenFolder}
-        onOpenSearch={openSearchPanel}
-        onCloseSearch={closeSearchPanel}
-        onSave={handleToolbarSave}
-        onSaveAs={handleToolbarSaveAs}
-        searchVisible={searchOpen}
-        onToggleSidebar={handleToggleSidebar}
-        onToggleSourceMode={handleToggleSourceMode}
-        onToggleToolbar={handleToggleToolbar}
-        sidebarVisible={sidebarVisible}
-        sourceMode={sourceMode}
-        theme={theme}
-        themePalette={themePalette}
-        glassEffect={glassEffect}
-        toolbarVisible={toolbarVisible}
-        onExportPdf={handleExportPdf}
-        onExportImage={handleExportImage}
-        onExportPandoc={handleExportPandoc}
-        onSetTheme={onSetTheme}
-        onSetThemePalette={onSetThemePalette}
-        onSetGlassEffect={onSetGlassEffect}
-        onOpenSettings={onOpenSettings}
-      />
+      {isMobileLayout ? (
+        <MobileToolbar
+          editor={editor}
+          documentTitle={document.title}
+          dirty={liveDirty}
+          theme={theme}
+          themePalette={themePalette}
+          glassEffect={glassEffect}
+          sourceMode={sourceMode}
+          sidebarVisible={sidebarVisible}
+          searchVisible={searchOpen}
+          onToggleSidebar={handleToggleSidebar}
+          onSave={handleToolbarSave}
+          onSaveAs={handleToolbarSaveAs}
+          onOpen={onOpenDocument}
+          onOpenFolder={onOpenFolder}
+          onOpenSearch={openSearchPanel}
+          onCloseSearch={closeSearchPanel}
+          onToggleSourceMode={handleToggleSourceMode}
+          onInsertImage={handleInsertImage}
+          onExportPdf={handleExportPdf}
+          onExportImage={handleExportImage}
+          onOpenSettings={onOpenSettings}
+          onSetTheme={onSetTheme}
+          onSetThemePalette={onSetThemePalette}
+          onSetGlassEffect={onSetGlassEffect}
+        />
+      ) : (
+        <Toolbar
+          editor={editor}
+          onInsertImage={handleInsertImage}
+          onNewWindow={onCreateDocument}
+          onOpen={onOpenDocument}
+          onOpenFolder={onOpenFolder}
+          onOpenSearch={openSearchPanel}
+          onCloseSearch={closeSearchPanel}
+          onSave={handleToolbarSave}
+          onSaveAs={handleToolbarSaveAs}
+          searchVisible={searchOpen}
+          onToggleSidebar={handleToggleSidebar}
+          onToggleSourceMode={handleToggleSourceMode}
+          onToggleToolbar={handleToggleToolbar}
+          sidebarVisible={sidebarVisible}
+          sourceMode={sourceMode}
+          theme={theme}
+          themePalette={themePalette}
+          glassEffect={glassEffect}
+          toolbarVisible={toolbarVisible}
+          onExportPdf={handleExportPdf}
+          onExportImage={handleExportImage}
+          onExportPandoc={handleExportPandoc}
+          onSetTheme={onSetTheme}
+          onSetThemePalette={onSetThemePalette}
+          onSetGlassEffect={onSetGlassEffect}
+          onOpenSettings={onOpenSettings}
+        />
+      )}
 
       <main className={sidebarVisible ? 'workspace workspace--with-sidebar' : 'workspace workspace--with-sidebar is-sidebar-collapsed'}>
+        {isMobileLayout ? (
+          <div
+            aria-hidden={!sidebarVisible}
+            className={sidebarVisible ? 'mobile-drawer-backdrop is-open' : 'mobile-drawer-backdrop'}
+            onClick={() => setSidebarVisible(false)}
+          />
+        ) : null}
         <Sidebar
           currentFilePath={document.path}
           folderEntries={folder?.entries ?? []}
           folderPath={folder?.path ?? null}
-          onNavigateOutline={handleNavigateOutline}
-          onOpenFile={(filePath) => onOpenDocumentPath(filePath)}
+          onNavigateOutline={(item) => {
+            handleNavigateOutline(item);
+            if (isMobileLayout) {
+              setSidebarVisible(false);
+            }
+          }}
+          onOpenFile={(filePath) => {
+            void onOpenDocumentPath(filePath);
+            if (isMobileLayout) {
+              setSidebarVisible(false);
+            }
+          }}
           onOpenFolder={onOpenFolder}
           onSelectTab={setSidebarTab}
           outline={outline}

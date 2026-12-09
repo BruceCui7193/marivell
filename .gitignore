@@ -35,3 +35,5 @@ temp/
 .eslintcache
 
 perf-report.json
+
+dist-mobile

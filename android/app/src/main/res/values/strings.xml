@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Marivell</string>
+    <string name="title_activity_main">Marivell</string>
+    <string name="package_name">com.marivell.editor</string>
+    <string name="custom_url_scheme">com.marivell.editor</string>
+</resources>

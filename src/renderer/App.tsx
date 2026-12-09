@@ -19,6 +19,7 @@ import AppDialog, { type AppDialogOptions } from './components/AppDialog';
 import SettingsDialog from './components/SettingsDialog';
 import { translate, useAppLanguage } from './i18n';
 import { applyLiquidGlassConfig, setLiquidGlassEnabled } from './effects/liquid-glass';
+import { isAndroidRuntime } from './platform';
 import {
   DEFAULT_FROSTED_GLASS,
   DEFAULT_GLASS_CUSTOMIZATION,
@@ -128,7 +129,10 @@ export default function App() {
   });
   const [glassEffect, setGlassEffect] = useState<GlassEffect>(() => {
     const persisted = window.localStorage.getItem('markdown-editor-glass-effect');
-    return isGlassEffect(persisted) ? persisted : 'frosted';
+    if (isGlassEffect(persisted)) {
+      return persisted;
+    }
+    return 'frosted';
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [customColors, setCustomColors] = useState<CustomColorSettings>(loadCustomColors);
@@ -269,6 +273,9 @@ export default function App() {
   }, [editorDocument.dirty, editorDocument.markdown, editorDocument.path]);
 
   const refreshFolderForDocument = useCallback(async (filePath: string | null): Promise<void> => {
+    if (filePath?.startsWith('content://')) {
+      return;
+    }
     const folderPath = getDirectoryPath(filePath);
     if (!folderPath) {
       setCurrentFolder(null);
@@ -554,6 +561,38 @@ export default function App() {
     (markdown?: string, stats?: DocumentStats) => saveDocumentAs(markdown, stats),
     [saveDocumentAs],
   );
+
+  useEffect(() => {
+    if (!isAndroidRuntime()) {
+      return;
+    }
+    const lastFolder = window.localStorage.getItem('marivell-android-last-folder');
+    if (!lastFolder) {
+      return;
+    }
+    void window.markdownEditor
+      .readFolder(lastFolder)
+      .then((folder) => setCurrentFolder(folder))
+      .catch(() => {
+        window.localStorage.removeItem('marivell-android-last-folder');
+      });
+  }, []);
+
+  useEffect(() => {
+    const onAndroidBack = (event: Event) => {
+      if (discardConfirmRef.current) {
+        event.preventDefault();
+        resolveDiscardConfirm(discardConfirmRef.current.cancelValue ?? 'cancel');
+        return;
+      }
+      if (settingsOpen) {
+        event.preventDefault();
+        setSettingsOpen(false);
+      }
+    };
+    window.addEventListener('marivell:android-back', onAndroidBack);
+    return () => window.removeEventListener('marivell:android-back', onAndroidBack);
+  }, [resolveDiscardConfirm, settingsOpen]);
 
   useEffect(() => {
     const offDocumentOpened = window.markdownEditor.onDocumentOpened((openedDocument) => {

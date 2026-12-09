@@ -7,6 +7,28 @@ export const CodeBlock = CodeBlockLowlight.extend({
   addNodeView() {
     return ReactNodeViewRenderer(CodeBlockView, {
       contentDOMElementTag: 'code',
+      stopEvent: ({ event }) => {
+        const target = event.target as HTMLElement | null;
+        return Boolean(target?.closest?.('.code-block-node__toolbar'));
+      },
+      ignoreMutation: ({ mutation }) => {
+        if (mutation.type === 'selection') {
+          return false;
+        }
+        const target = mutation.target;
+        const element = target instanceof HTMLElement ? target : target.parentElement;
+        if (!element) {
+          return true;
+        }
+        const contentDom = element.closest('[data-node-view-content-react]');
+        if (!contentDom) {
+          return true;
+        }
+        if (mutation.type === 'attributes' && target === contentDom) {
+          return true;
+        }
+        return false;
+      },
     });
   },
 
