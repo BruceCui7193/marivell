@@ -1884,7 +1884,8 @@
   transition: opacity 140ms ease;
 }
 
-.code-block-node--placeholder .code-block-node__toolbar {
+.code-block-node--placeholder .code-block-node__toolbar,
+.code-block-node--placeholder .liquid-glass-layer {
   display: none;
 }
 

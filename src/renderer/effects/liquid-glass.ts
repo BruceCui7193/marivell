@@ -61,11 +61,17 @@ const LIQUID_GLASS_ANIMATED_SURFACE_SELECTOR = [
   '.math-completion',
 ].join(',');
 
+const LIQUID_GLASS_CONTAINER_SELECTOR = [
+  '.code-block-node',
+  '.toolbar-submenu-anchor',
+].join(',');
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 interface SurfaceRecord {
   element: HTMLElement;
   layer: HTMLDivElement | null;
+  observedHost: HTMLElement | null;
   filterId: string;
   filterMarkup: string;
   settleTimer: number | null;
@@ -83,6 +89,7 @@ const state = {
   svg: null as SVGSVGElement | null,
   defs: null as SVGDefsElement | null,
   entries: new Map<HTMLElement, SurfaceRecord>(),
+  hostSurfaces: new Map<HTMLElement, Set<HTMLElement>>(),
   mutationObserver: null as MutationObserver | null,
   resizeObserver: null as ResizeObserver | null,
   pending: new Set<HTMLElement>(),
@@ -285,6 +292,9 @@ function isSurfaceVisible(element: HTMLElement): boolean {
   if (element.matches('.is-closed, .is-hidden, .is-source-hidden')) {
     return false;
   }
+  if (element.closest('.code-block-node--placeholder')) {
+    return false;
+  }
   const rect = element.getBoundingClientRect();
   return rect.width >= 12 && rect.height >= 12;
 }
@@ -457,6 +467,74 @@ function getLayoutPosition(element: HTMLElement): { left: number; top: number } 
   };
 }
 
+function createsFixedContainingBlock(element: HTMLElement): boolean {
+  const style = getComputedStyle(element);
+  if (
+    style.transform !== 'none' ||
+    style.perspective !== 'none' ||
+    style.filter !== 'none' ||
+    style.backdropFilter !== 'none'
+  ) {
+    return true;
+  }
+  const willChange = style.willChange;
+  if (
+    willChange &&
+    willChange !== 'auto' &&
+    /\b(transform|perspective|filter|backdrop-filter)\b/.test(willChange)
+  ) {
+    return true;
+  }
+  const contain = style.contain;
+  if (contain && contain !== 'none' && /\b(layout|paint|strict|content)\b/.test(contain)) {
+    return true;
+  }
+  return false;
+}
+
+function getFixedContainingBlockOrigin(host: HTMLElement): { left: number; top: number } {
+  let current: HTMLElement | null = host;
+  while (current && current !== document.body && current !== document.documentElement) {
+    if (createsFixedContainingBlock(current)) {
+      const rect = current.getBoundingClientRect();
+      return {
+        left: rect.left + current.clientLeft,
+        top: rect.top + current.clientTop,
+      };
+    }
+    current = current.parentElement;
+  }
+  return { left: 0, top: 0 };
+}
+
+function setObservedHost(record: SurfaceRecord, host: HTMLElement | null): void {
+  if (record.observedHost === host) {
+    return;
+  }
+  if (record.observedHost) {
+    const previousSet = state.hostSurfaces.get(record.observedHost);
+    if (previousSet) {
+      previousSet.delete(record.element);
+      if (previousSet.size === 0) {
+        state.hostSurfaces.delete(record.observedHost);
+        if (!state.entries.has(record.observedHost)) {
+          state.resizeObserver?.unobserve(record.observedHost);
+        }
+      }
+    }
+  }
+  record.observedHost = host;
+  if (host) {
+    let nextSet = state.hostSurfaces.get(host);
+    if (!nextSet) {
+      nextSet = new Set<HTMLElement>();
+      state.hostSurfaces.set(host, nextSet);
+      state.resizeObserver?.observe(host);
+    }
+    nextSet.add(record.element);
+  }
+}
+
 function syncSurfaceAnimation(element: HTMLElement, layer: HTMLElement): void {
   const animations = element.getAnimations({ subtree: false });
   for (const animation of animations) {
@@ -491,6 +569,8 @@ function updateSurface(element: HTMLElement): void {
   }
   if (!isSurfaceVisible(element)) {
     record.settled = false;
+    record.filterMarkup = '';
+    setObservedHost(record, null);
     record.layer?.remove();
     record.layer = null;
     return;
@@ -498,7 +578,6 @@ function updateSurface(element: HTMLElement): void {
 
   const rect = element.getBoundingClientRect();
   const surfaceStyle = getComputedStyle(element);
-  const layoutPosition = getLayoutPosition(element);
   const width = element.offsetWidth || Math.round(rect.width);
   const height = element.offsetHeight || Math.round(rect.height);
   const radius = Math.max(4, getSurfaceRadius(element));
@@ -531,9 +610,36 @@ function updateSurface(element: HTMLElement): void {
     placement.host.insertBefore(layer, placement.before);
   }
   const filter = `url("#${record.filterId}")`;
-  layer.style.position = 'fixed';
-  layer.style.left = `${layoutPosition.left}px`;
-  layer.style.top = `${layoutPosition.top}px`;
+  const useAbsoluteInHost =
+    surfaceStyle.position === 'absolute' && placement.host === element.offsetParent;
+  if (useAbsoluteInHost) {
+    setObservedHost(record, placement.host);
+    layer.style.position = 'absolute';
+    const useRightBottom =
+      element.matches('.code-block-node__toolbar') &&
+      surfaceStyle.right !== 'auto' &&
+      surfaceStyle.bottom !== 'auto';
+    if (useRightBottom) {
+      layer.style.left = 'auto';
+      layer.style.top = 'auto';
+      layer.style.right = surfaceStyle.right;
+      layer.style.bottom = surfaceStyle.bottom;
+    } else {
+      layer.style.left = `${element.offsetLeft}px`;
+      layer.style.top = `${element.offsetTop}px`;
+      layer.style.right = 'auto';
+      layer.style.bottom = 'auto';
+    }
+  } else {
+    setObservedHost(record, null);
+    const layoutPosition = getLayoutPosition(element);
+    const fixedOrigin = getFixedContainingBlockOrigin(placement.host);
+    layer.style.position = 'fixed';
+    layer.style.left = `${layoutPosition.left - fixedOrigin.left}px`;
+    layer.style.top = `${layoutPosition.top - fixedOrigin.top}px`;
+    layer.style.right = 'auto';
+    layer.style.bottom = 'auto';
+  }
   layer.style.width = `${width}px`;
   layer.style.height = `${height}px`;
   layer.style.borderRadius = surfaceStyle.borderRadius;
@@ -580,6 +686,15 @@ function registerSurface(element: HTMLElement): void {
     const existing = state.entries.get(element);
     if (existing) {
       clearSettleTimer(existing);
+      if (!isSurfaceVisible(element)) {
+        existing.settled = false;
+        existing.filterMarkup = '';
+        setObservedHost(existing, null);
+        existing.layer?.remove();
+        existing.layer = null;
+        state.pending.delete(element);
+        return;
+      }
       existing.settleTimer = window.setTimeout(() => {
         existing.settleTimer = null;
         existing.settled = true;
@@ -596,6 +711,7 @@ function registerSurface(element: HTMLElement): void {
   const record: SurfaceRecord = {
     element,
     layer: null,
+    observedHost: null,
     filterId: `liquid-glass-${state.nextFilterId += 1}`,
     filterMarkup: '',
     settleTimer: null,
@@ -618,11 +734,14 @@ function unregisterSurface(element: HTMLElement): void {
     return;
   }
   clearSettleTimer(record);
+  setObservedHost(record, null);
   record.layer?.remove();
   delete element.dataset.liquidGlass;
   state.entries.delete(element);
   state.pending.delete(element);
-  state.resizeObserver?.unobserve(element);
+  if (!state.hostSurfaces.has(element)) {
+    state.resizeObserver?.unobserve(element);
+  }
 }
 
 function reconcileSurfaces(): void {
@@ -646,7 +765,10 @@ function reconcileSurfaces(): void {
 function mutationNeedsReconcile(records: MutationRecord[]): boolean {
   for (const record of records) {
     if (record.type === 'attributes' && record.target instanceof HTMLElement) {
-      if (record.target.matches(LIQUID_GLASS_SURFACE_SELECTOR)) {
+      if (
+        record.target.matches(LIQUID_GLASS_SURFACE_SELECTOR) ||
+        record.target.matches(LIQUID_GLASS_CONTAINER_SELECTOR)
+      ) {
         return true;
       }
     }
@@ -692,13 +814,25 @@ function startObservers(): void {
 
   state.resizeObserver = new ResizeObserver((entries) => {
     for (const entry of entries) {
-      if (entry.target instanceof HTMLElement && state.entries.has(entry.target)) {
+      if (!(entry.target instanceof HTMLElement)) {
+        continue;
+      }
+      if (state.entries.has(entry.target)) {
         schedule(entry.target);
+      }
+      const hosted = state.hostSurfaces.get(entry.target);
+      if (hosted) {
+        for (const surface of hosted) {
+          schedule(surface);
+        }
       }
     }
   });
   for (const element of state.entries.keys()) {
     state.resizeObserver.observe(element);
+  }
+  for (const host of state.hostSurfaces.keys()) {
+    state.resizeObserver.observe(host);
   }
 }
 
@@ -746,6 +880,7 @@ export function setLiquidGlassEnabled(enabled: boolean): void {
     for (const element of Array.from(state.entries.keys())) {
       unregisterSurface(element);
     }
+    state.hostSurfaces.clear();
     state.pending.clear();
     state.mapCache.clear();
     syncLiquidGlassVariables(false);
