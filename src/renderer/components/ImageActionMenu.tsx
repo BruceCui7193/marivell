@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import clsx from 'clsx';
 import { translate, useAppLanguage } from '../i18n';
+import { useMountedEnter } from '../utils/use-mounted-enter';
 
 interface ImageActionMenuProps {
   x: number;
@@ -27,6 +29,7 @@ export default function ImageActionMenu({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState({ x, y });
   const [origin, setOrigin] = useState('top left');
+  const entered = useMountedEnter(true);
 
   useLayoutEffect(() => {
     if (!rootRef.current) {
@@ -36,10 +39,16 @@ export default function ImageActionMenu({
     const el = rootRef.current;
     const rect = el.getBoundingClientRect();
     const pad = 8;
-    const nextX = Math.max(pad, Math.min(x, window.innerWidth - rect.width - pad));
-    const nextY = Math.max(pad, Math.min(y, window.innerHeight - rect.height - pad));
+    const viewportWidth = window.visualViewport?.width ?? window.innerWidth;
+    const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+    const nextX = Math.max(pad, Math.min(x, viewportWidth - rect.width - pad));
+    const nextY = Math.max(pad, Math.min(y, viewportHeight - rect.height - pad));
     setPos({ x: nextX, y: nextY });
-    setOrigin(`${nextY + rect.height > window.innerHeight - pad ? 'bottom' : 'top'} ${nextX + rect.width > window.innerWidth - pad ? 'right' : 'left'}`);
+    setOrigin(
+      `${nextY + rect.height > viewportHeight - pad ? 'bottom' : 'top'} ${
+        nextX + rect.width > viewportWidth - pad ? 'right' : 'left'
+      }`,
+    );
   }, [x, y]);
 
   useEffect(() => {
@@ -50,25 +59,39 @@ export default function ImageActionMenu({
       }
     };
 
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (!(target instanceof HTMLElement) || !target.closest('.image-action-menu')) {
-        onClose();
+    const onPointerDown = (event: Event) => {
+      if (rootRef.current?.contains(event.target as Node)) {
+        return;
       }
+      onClose();
+    };
+
+    const onScroll = (event: Event) => {
+      if (rootRef.current?.contains(event.target as Node)) {
+        return;
+      }
+      onClose();
     };
 
     window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('mousedown', onPointerDown, true);
-    window.addEventListener('scroll', onClose, true);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('mousedown', onPointerDown, true);
-      window.removeEventListener('scroll', onClose, true);
+      window.removeEventListener('scroll', onScroll, true);
     };
   }, [onClose]);
 
   return createPortal(
-    <div ref={rootRef} className="image-action-menu" role="menu" style={{ left: pos.x, top: pos.y, transformOrigin: origin }}>
+    <div
+      ref={rootRef}
+      className={clsx('image-action-menu', !entered && 'is-entering')}
+      role="menu"
+      style={{ left: pos.x, top: pos.y, transformOrigin: origin }}
+    >
       <div className="image-action-menu__title">{translate('imageActions')}</div>
       <button
         className={`image-action-menu__item${currentPathAvailable ? '' : ' is-pending-save'}`}

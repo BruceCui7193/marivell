@@ -2,6 +2,8 @@ package com.marivell.editor;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -45,6 +47,8 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(name = "MarivellNative")
@@ -53,6 +57,7 @@ public class MarivellNativePlugin extends Plugin {
     private static final String LOG_TAG = "MarivellNative";
     private static final String IMAGE_MEDIA_DIRECTORY = "Marivell";
     private static final String EXPORT_CACHE_DIRECTORY = "marivell-exports";
+    private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor();
 
     private static volatile MarivellNativePlugin activePlugin;
     private static volatile JSObject pendingInitialDocument;
@@ -74,26 +79,29 @@ public class MarivellNativePlugin extends Plugin {
             return;
         }
 
-        try {
-            Context appContext = context.getApplicationContext();
-            String markdown = MarivellSafStorage.readText(appContext, uri);
-            String title = MarivellSafStorage.getDisplayName(appContext, uri);
-            JSObject payload = new JSObject()
-                .put("path", uri.toString())
-                .put("title", title)
-                .put("markdown", markdown);
+        final Context appContext = context.getApplicationContext();
+        IO_EXECUTOR.execute(() -> {
+            try {
+                MarivellSafStorage.takePersistablePermission(appContext, uri, true);
+                String markdown = MarivellSafStorage.readText(appContext, uri);
+                String title = MarivellSafStorage.getDisplayName(appContext, uri);
+                JSObject payload = new JSObject()
+                    .put("path", uri.toString())
+                    .put("title", title)
+                    .put("markdown", markdown);
 
-            synchronized (MarivellNativePlugin.class) {
-                pendingInitialDocument = payload;
-            }
+                synchronized (MarivellNativePlugin.class) {
+                    pendingInitialDocument = payload;
+                }
 
-            MarivellNativePlugin plugin = activePlugin;
-            if (plugin != null) {
-                plugin.notifyListeners("documentOpened", payload, true);
+                MarivellNativePlugin plugin = activePlugin;
+                if (plugin != null) {
+                    plugin.notifyListeners("documentOpened", payload, true);
+                }
+            } catch (Exception error) {
+                Log.e(LOG_TAG, "Unable to open incoming document", error);
             }
-        } catch (Exception error) {
-            Log.e(LOG_TAG, "Unable to open incoming document", error);
-        }
+        });
     }
 
     @PluginMethod
@@ -129,13 +137,21 @@ public class MarivellNativePlugin extends Plugin {
             return;
         }
 
-        try {
-            Context context = getContext();
-            MarivellSafStorage.takePersistablePermission(context, uri, true);
-            resolveAndRelease(call, documentPayload(uri.toString(), uri, MarivellSafStorage.readText(context, uri)));
-        } catch (Exception error) {
-            rejectAndRelease(call, "Unable to open document: " + error.getMessage(), error);
-        }
+        final Context context = getContext().getApplicationContext();
+        IO_EXECUTOR.execute(() -> {
+            try {
+                MarivellSafStorage.takePersistablePermission(context, uri, true);
+                String markdown = MarivellSafStorage.readText(context, uri);
+                JSObject payload = new JSObject()
+                    .put("cancelled", false)
+                    .put("path", uri.toString())
+                    .put("title", MarivellSafStorage.getDisplayName(context, uri))
+                    .put("markdown", markdown);
+                resolveAndRelease(call, payload);
+            } catch (Exception error) {
+                rejectAndRelease(call, "Unable to open document: " + error.getMessage(), error);
+            }
+        });
     }
 
     @PluginMethod
@@ -185,20 +201,22 @@ public class MarivellNativePlugin extends Plugin {
             return;
         }
 
-        try {
-            Context context = getContext();
-            MarivellSafStorage.takePersistablePermission(context, treeUri, true);
-            List<JSObject> entries = MarivellSafStorage.listMarkdownEntries(context, treeUri);
-            resolveAndRelease(
-                call,
-                new JSObject()
-                    .put("cancelled", false)
-                    .put("path", treeUri.toString())
-                    .put("entries", new JSArray(entries))
-            );
-        } catch (Exception error) {
-            rejectAndRelease(call, "Unable to open folder: " + error.getMessage(), error);
-        }
+        final Context context = getContext().getApplicationContext();
+        IO_EXECUTOR.execute(() -> {
+            try {
+                MarivellSafStorage.takePersistablePermission(context, treeUri, true);
+                List<JSObject> entries = MarivellSafStorage.listMarkdownEntries(context, treeUri);
+                resolveAndRelease(
+                    call,
+                    new JSObject()
+                        .put("cancelled", false)
+                        .put("path", treeUri.toString())
+                        .put("entries", new JSArray(entries))
+                );
+            } catch (Exception error) {
+                rejectAndRelease(call, "Unable to open folder: " + error.getMessage(), error);
+            }
+        });
     }
 
     @PluginMethod
@@ -280,15 +298,22 @@ public class MarivellNativePlugin extends Plugin {
             return;
         }
 
-        try {
-            Context context = getContext();
-            String markdown = call.getString("markdown", "");
-            MarivellSafStorage.writeText(context, uri, markdown);
-            MarivellSafStorage.takePersistablePermission(context, uri, true);
-            resolveAndRelease(call, documentPayload(uri.toString(), uri, markdown));
-        } catch (Exception error) {
-            rejectAndRelease(call, "Unable to save document: " + error.getMessage(), error);
-        }
+        final Context context = getContext().getApplicationContext();
+        final String markdown = call.getString("markdown", "");
+        IO_EXECUTOR.execute(() -> {
+            try {
+                MarivellSafStorage.writeText(context, uri, markdown);
+                MarivellSafStorage.takePersistablePermission(context, uri, true);
+                JSObject payload = new JSObject()
+                    .put("cancelled", false)
+                    .put("path", uri.toString())
+                    .put("title", MarivellSafStorage.getDisplayName(context, uri))
+                    .put("markdown", markdown);
+                resolveAndRelease(call, payload);
+            } catch (Exception error) {
+                rejectAndRelease(call, "Unable to save document: " + error.getMessage(), error);
+            }
+        });
     }
 
     @PluginMethod
@@ -514,16 +539,30 @@ public class MarivellNativePlugin extends Plugin {
 
         getActivity().runOnUiThread(() -> {
             try {
+                Activity activity = getActivity();
+                if (activity == null) {
+                    resolveAndRelease(call, new JSObject());
+                    return;
+                }
                 boolean isNightMode =
                     (getContext().getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) ==
                     Configuration.UI_MODE_NIGHT_YES;
                 boolean lightBars = "light".equals(theme) || ("system".equals(theme) && !isNightMode);
 
-                Window window = getActivity().getWindow();
-                WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+                Window window = activity.getWindow();
+                View decorView = window.getDecorView();
+                WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decorView);
                 controller.setAppearanceLightStatusBars(lightBars);
                 controller.setAppearanceLightNavigationBars(lightBars);
-                resolveAndRelease(call, new JSObject());
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.setNavigationBarContrastEnforced(false);
+                }
+                decorView.post(() -> {
+                    WindowInsetsControllerCompat delayed = WindowCompat.getInsetsController(window, decorView);
+                    delayed.setAppearanceLightStatusBars(lightBars);
+                    delayed.setAppearanceLightNavigationBars(lightBars);
+                });
+                resolveAndRelease(call, new JSObject().put("lightBars", lightBars));
             } catch (Exception error) {
                 rejectAndRelease(call, "Unable to update theme: " + error.getMessage(), error);
             }
@@ -538,6 +577,79 @@ public class MarivellNativePlugin extends Plugin {
             pendingInitialDocument = null;
         }
         resolveAndRelease(call, new JSObject().put("document", document));
+    }
+
+    @PluginMethod
+    public void readClipboard(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                ClipboardManager clipboard =
+                    (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                String text = "";
+                String html = "";
+                if (clipboard != null && clipboard.hasPrimaryClip()) {
+                    ClipData clip = clipboard.getPrimaryClip();
+                    if (clip != null && clip.getItemCount() > 0) {
+                        ClipData.Item item = clip.getItemAt(0);
+                        if (item != null) {
+                            CharSequence coerced = item.coerceToText(getContext());
+                            if (coerced != null) {
+                                text = coerced.toString();
+                            }
+                            String itemHtml = item.getHtmlText();
+                            if (itemHtml != null) {
+                                html = itemHtml;
+                            }
+                        }
+                    }
+                }
+                resolveAndRelease(call, new JSObject().put("text", text).put("html", html));
+            } catch (Exception error) {
+                rejectAndRelease(call, "Unable to read clipboard: " + error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void writeClipboard(PluginCall call) {
+        final String text = call.getString("text", "");
+        final String html = call.getString("html", "");
+        getActivity().runOnUiThread(() -> {
+            try {
+                ClipboardManager clipboard =
+                    (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard == null) {
+                    rejectAndRelease(call, "Clipboard service unavailable");
+                    return;
+                }
+                ClipData clip = (html != null && !html.isEmpty())
+                    ? ClipData.newHtmlText("Marivell", text == null ? "" : text, html)
+                    : ClipData.newPlainText("Marivell", text == null ? "" : text);
+                clipboard.setPrimaryClip(clip);
+                resolveAndRelease(call, new JSObject().put("written", true));
+            } catch (Exception error) {
+                rejectAndRelease(call, "Unable to write clipboard: " + error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void exitApp(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                Activity activity = getActivity();
+                resolveAndRelease(call, new JSObject());
+                if (activity != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        activity.finishAndRemoveTask();
+                    } else {
+                        activity.finishAffinity();
+                    }
+                }
+            } catch (Exception error) {
+                rejectAndRelease(call, "Unable to exit app: " + error.getMessage(), error);
+            }
+        });
     }
 
     private JSObject documentPayload(String path, Uri uri, String markdown) {

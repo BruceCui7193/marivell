@@ -63,6 +63,7 @@ const zh: Record<string, string> = {
   sidebarFolderEmpty: '打开一个文件夹后，这里会显示其中的 Markdown 文件。',
   sidebarOutlineEmpty: '当前文档还没有标题结构。',
   newWindow: '新建窗口',
+  newDocument: '新建文档',
   openFile: '打开文件',
   openFolder: '打开文件夹',
   save: '保存',
@@ -75,6 +76,9 @@ const zh: Record<string, string> = {
   underline: '下划线',
   strike: '删除线',
   link: '链接',
+  linkOpen: '打开链接',
+  linkEdit: '编辑链接',
+  linkCopy: '复制链接',
   linkApply: '应用链接',
   linkRemove: '移除链接',
   linkPlaceholder: '输入链接地址',
@@ -86,6 +90,8 @@ const zh: Record<string, string> = {
   tableEditing: '表格编辑',
   code: '代码块',
   math: '插入公式',
+  inlineMath: '行内公式',
+  blockMath: '行间公式',
   emptyMath: '空公式',
   mathInline: '行内公式 ($)',
   mathBlock: '行间公式 ($$)',
@@ -135,6 +141,15 @@ const zh: Record<string, string> = {
   cancel: '取消',
   jump: '跳转',
   imageActions: '图片操作',
+  editImageMarkdown: '编辑图片源码',
+  copyImagePath: '复制图片地址',
+  deleteImage: '删除图片',
+  copyCode: '复制代码',
+  copied: '已复制',
+  recoverDraftTitle: '恢复未保存的草稿',
+  recoverDraftMessage: '检测到上次未保存的编辑内容。',
+  recoverDraftDetail: '是否恢复上次的草稿？选择“丢弃”将开始空白文档。',
+  recoverDraftAction: '恢复草稿',
   copyToCurrent: '复制到当前路径',
   needSaveFirst: '需先保存文档',
   keepOriginal: '保留原路径',
@@ -190,7 +205,9 @@ const zh: Record<string, string> = {
   unsavedChanges: '未保存的修改',
   unsavedMessage: '当前文档有未保存的修改。',
   unsavedDetail: '关闭窗口前，是否先保存当前文档？',
+  unsavedExitDetail: '退出应用前，是否先保存当前文档？',
   saveAndClose: '保存并关闭',
+  saveAndExit: '保存并退出',
   discard: '不保存',
   untitled: '未命名.md',
   readingFolderFailed: '读取文件夹失败',
@@ -267,6 +284,7 @@ const en: Record<string, string> = {
   sidebarFolderEmpty: 'Open a folder to browse Markdown files.',
   sidebarOutlineEmpty: 'This document has no heading structure yet.',
   newWindow: 'New window',
+  newDocument: 'New document',
   openFile: 'Open file',
   openFolder: 'Open folder',
   save: 'Save',
@@ -279,6 +297,9 @@ const en: Record<string, string> = {
   underline: 'Underline',
   strike: 'Strikethrough',
   link: 'Link',
+  linkOpen: 'Open link',
+  linkEdit: 'Edit link',
+  linkCopy: 'Copy URL',
   linkApply: 'Apply link',
   linkRemove: 'Remove link',
   linkPlaceholder: 'Enter link URL',
@@ -290,6 +311,8 @@ const en: Record<string, string> = {
   tableEditing: 'Table editing',
   code: 'Code block',
   math: 'Insert math',
+  inlineMath: 'Inline math',
+  blockMath: 'Block math',
   emptyMath: 'Empty math',
   mathInline: 'Inline math ($)',
   mathBlock: 'Display math ($$)',
@@ -339,6 +362,15 @@ const en: Record<string, string> = {
   cancel: 'Cancel',
   jump: 'Go',
   imageActions: 'Image Actions',
+  editImageMarkdown: 'Edit image Markdown',
+  copyImagePath: 'Copy image path',
+  deleteImage: 'Delete image',
+  copyCode: 'Copy code',
+  copied: 'Copied',
+  recoverDraftTitle: 'Recover Unsaved Draft',
+  recoverDraftMessage: 'Found unsaved edits from your previous session.',
+  recoverDraftDetail: 'Restore the previous draft? Choosing Discard starts a fresh document.',
+  recoverDraftAction: 'Recover Draft',
   copyToCurrent: 'Copy to document folder',
   needSaveFirst: 'Save document first',
   keepOriginal: 'Keep original path',
@@ -394,7 +426,9 @@ const en: Record<string, string> = {
   unsavedChanges: 'Unsaved Changes',
   unsavedMessage: 'This document has unsaved changes.',
   unsavedDetail: 'Save this document before closing?',
+  unsavedExitDetail: 'Save this document before exiting?',
   saveAndClose: 'Save and Close',
+  saveAndExit: 'Save and Exit',
   discard: "Don't Save",
   untitled: 'Untitled.md',
   readingFolderFailed: 'Failed to read folder',
@@ -420,6 +454,14 @@ try {
   // Keep the default when localStorage is unavailable.
 }
 
+function syncDocumentLang(language: AppLanguage): void {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.lang = language;
+  }
+}
+
+syncDocumentLang(currentLanguage);
+
 const listeners = new Set<() => void>();
 
 export function getAppLanguage(): AppLanguage {
@@ -428,6 +470,7 @@ export function getAppLanguage(): AppLanguage {
 
 export function setAppLanguage(language: AppLanguage): void {
   currentLanguage = language;
+  syncDocumentLang(language);
   try {
     localStorage.setItem(STORAGE_KEY, language);
   } catch {

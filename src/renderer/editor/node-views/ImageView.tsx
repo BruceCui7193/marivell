@@ -1,4 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import clsx from 'clsx';
 import { NodeViewWrapper } from '@tiptap/react';
 import type { NodeViewProps } from '@tiptap/react';
 import { handleBlockEditorBoundaryNavigation } from '../node-view-navigation';
@@ -6,6 +8,13 @@ import { preloadImageSource } from '../image-preload';
 import { registerVirtualNodeView } from '../virtualization/activation-controller';
 import { getCachedNodeHeight, setCachedNodeHeight } from '../virtualization/height-cache';
 import { getNodeHeightKey } from '../virtualization/height-measurer';
+import { deleteBlockNodeAndFocus } from '../block-node-cursor';
+import { isTouchDevice, useIsMobileLayout } from '../../platform';
+import { translate, useAppLanguage } from '../../i18n';
+import { useMountedEnter } from '../../utils/use-mounted-enter';
+import Icon from '../../components/icons';
+
+const IMAGE_SHEET_EXIT_MS = 200;
 
 interface ParsedImageMarkdown {
   alt: string;
@@ -75,7 +84,14 @@ function parseImageMarkdown(markdown: string): ParsedImageMarkdown | null {
 }
 
 function ImageView({ editor, extension, getPos, node, selected, updateAttributes }: NodeViewProps) {
+  useAppLanguage();
+  const isMobileLayout = useIsMobileLayout();
+  const useMobileActionSheet = isMobileLayout || isTouchDevice();
   const [editing, setEditing] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetClosing, setSheetClosing] = useState(false);
+  const sheetCloseTimerRef = useRef<number | null>(null);
+  const sheetEntered = useMountedEnter(useMobileActionSheet && sheetOpen);
   const [isActive, setIsActive] = useState(() => typeof IntersectionObserver === 'undefined');
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const selectedRef = useRef(selected);
@@ -240,6 +256,63 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
     };
   }, [editing, isActive, resolvedSource]);
 
+  useEffect(() => {
+    return () => {
+      if (sheetCloseTimerRef.current !== null) {
+        window.clearTimeout(sheetCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const openMobileSheet = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    if (sheetCloseTimerRef.current !== null) {
+      window.clearTimeout(sheetCloseTimerRef.current);
+      sheetCloseTimerRef.current = null;
+    }
+    setSheetClosing(false);
+    setSheetOpen(true);
+  }, []);
+
+  const closeMobileSheet = useCallback(() => {
+    if (!sheetOpen) {
+      return;
+    }
+    setSheetOpen(false);
+    setSheetClosing(true);
+    if (sheetCloseTimerRef.current !== null) {
+      window.clearTimeout(sheetCloseTimerRef.current);
+    }
+    sheetCloseTimerRef.current = window.setTimeout(() => {
+      setSheetClosing(false);
+      sheetCloseTimerRef.current = null;
+    }, IMAGE_SHEET_EXIT_MS);
+  }, [sheetOpen]);
+
+  useEffect(() => {
+    if (!useMobileActionSheet || !sheetOpen) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeMobileSheet();
+      }
+    };
+    const onAndroidBack = (event: Event) => {
+      event.preventDefault();
+      closeMobileSheet();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('marivell:android-back', onAndroidBack, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('marivell:android-back', onAndroidBack, true);
+    };
+  }, [closeMobileSheet, sheetOpen, useMobileActionSheet]);
+
   function commitDraft(): void {
     const nextImage = parseImageMarkdown(draft);
     if (!nextImage) {
@@ -251,6 +324,93 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
     setEditing(false);
   }
 
+  const handleCopyImagePath = () => {
+    const rawSrc = String(node.attrs.src ?? '');
+    if (!rawSrc) {
+      closeMobileSheet();
+      return;
+    }
+    void navigator.clipboard
+      ?.writeText(rawSrc)
+      .catch(() => window.markdownEditor?.writeClipboard?.({ text: rawSrc }))
+      .catch(() => undefined);
+    closeMobileSheet();
+  };
+
+  const handleDeleteImage = () => {
+    closeMobileSheet();
+    const position = typeof getPos === 'function' ? getPos() : null;
+    if (typeof position === 'number') {
+      deleteBlockNodeAndFocus(editor, position, node.nodeSize);
+    }
+  };
+
+  const mobileImageSheet =
+    useMobileActionSheet && (sheetOpen || sheetClosing)
+      ? createPortal(
+          <>
+            <div
+              className={clsx(
+                'mobile-sheet-backdrop',
+                !sheetEntered && sheetOpen && 'is-entering',
+                sheetClosing && 'is-closing',
+              )}
+              onClick={closeMobileSheet}
+              role="presentation"
+            />
+            <section
+              aria-label={translate('imageActions')}
+              aria-modal="true"
+              className={clsx(
+                'mobile-more-sheet',
+                'mobile-image-sheet',
+                !sheetEntered && sheetOpen && 'is-entering',
+                sheetClosing && 'is-closing',
+              )}
+              role="dialog"
+            >
+              <div className="mobile-more-sheet__handle" aria-hidden="true" />
+              <div className="mobile-more-sheet__header">
+                <span className="mobile-more-sheet__title">
+                  {String(node.attrs.alt ?? '').trim() || translate('imageActions')}
+                </span>
+              </div>
+              <div className="mobile-more-sheet__actions">
+                <button
+                  className="mobile-sheet-row"
+                  onClick={() => {
+                    closeMobileSheet();
+                    setIsActive(true);
+                    setEditing(true);
+                  }}
+                  type="button"
+                >
+                  <Icon name="source" />
+                  <span>{translate('editImageMarkdown')}</span>
+                </button>
+                <button
+                  className="mobile-sheet-row"
+                  onClick={handleCopyImagePath}
+                  type="button"
+                >
+                  <Icon name="copy" />
+                  <span>{translate('copyImagePath')}</span>
+                </button>
+                <button
+                  className="mobile-sheet-row is-danger"
+                  onClick={handleDeleteImage}
+                  type="button"
+                >
+                  <Icon name="cut" />
+                  <span>{translate('deleteImage')}</span>
+                </button>
+              </div>
+            </section>
+          </>,
+          document.body,
+        )
+      : null;
+
   return (
     <NodeViewWrapper
       ref={wrapperRef}
@@ -259,7 +419,21 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
         const target = event.target as HTMLElement;
         if (!editing && target.closest('.image-node__image, .image-node__placeholder')) {
           setIsActive(true);
-          setEditing(true);
+          if (useMobileActionSheet) {
+            event.preventDefault();
+            event.stopPropagation();
+            openMobileSheet();
+          } else {
+            setEditing(true);
+          }
+        }
+      }}
+      onContextMenu={(event: any) => {
+        if (useMobileActionSheet && !editing) {
+          event.preventDefault();
+          event.stopPropagation();
+          setIsActive(true);
+          openMobileSheet();
         }
       }}
     >
@@ -336,6 +510,7 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
           title={node.attrs.title ?? undefined}
         />
       )}
+      {mobileImageSheet}
     </NodeViewWrapper>
   );
 }

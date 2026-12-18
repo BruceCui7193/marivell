@@ -75,6 +75,36 @@ interface BlockMathPlaceholderView {
 }
 
 const blockMathPlaceholderViews = new Set<BlockMathPlaceholderView>();
+const activeMathOverflowSyncCallbacks = new Set<() => void>();
+let mathOverflowResizeScheduled = false;
+
+function ensureMathOverflowResizeListener(): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const w = window as unknown as { __marivellMathOverflowResizeInstalled?: boolean };
+  if (w.__marivellMathOverflowResizeInstalled) {
+    return;
+  }
+  w.__marivellMathOverflowResizeInstalled = true;
+  window.addEventListener('resize', () => {
+    if (mathOverflowResizeScheduled) {
+      return;
+    }
+    mathOverflowResizeScheduled = true;
+    const run = () => {
+      mathOverflowResizeScheduled = false;
+      for (const callback of activeMathOverflowSyncCallbacks) {
+        callback();
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(run);
+    } else {
+      window.setTimeout(run, 16);
+    }
+  });
+}
 
 function refreshBlockMathPlaceholderHeights(): void {
   if (isHeightMeasurementSuspended()) {
@@ -423,6 +453,27 @@ export const MathInline = Node.create({
         return true;
       };
 
+      let blockOverflowFrame: number | null = null;
+      const syncBlockOverflowClass = (): void => {
+        if (blockOverflowFrame !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(blockOverflowFrame);
+        }
+        const measure = (): void => {
+          blockOverflowFrame = null;
+          if (destroyed || !blockPreviewActive || !dom.isConnected) {
+            return;
+          }
+          const containerWidth = previewDOM.clientWidth || dom.clientWidth;
+          const overflows = containerWidth > 0 && previewDOM.scrollWidth > containerWidth + 1;
+          dom.classList.toggle('is-overflowing', overflows);
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          blockOverflowFrame = requestAnimationFrame(measure);
+        } else {
+          measure();
+        }
+      };
+
       const activateBlockPreview = (): void => {
         const cachedHeight = getCachedNodeHeight(getCachedBlockMathHeightKey());
         placeholderView.styleKey = null;
@@ -436,9 +487,10 @@ export const MathInline = Node.create({
           ? renderedHeight
           : (cachedHeight ?? BLOCK_MATH_DEFAULT_HEIGHT);
         previewDOM.style.boxSizing = 'border-box';
-        previewDOM.style.overflow = 'visible';
+        previewDOM.style.overflow = '';
         previewDOM.style.height = 'auto';
         previewDOM.style.minHeight = `${activeHeight}px`;
+        syncBlockOverflowClass();
         requestU2Swap();
       };
 
@@ -482,17 +534,17 @@ export const MathInline = Node.create({
         inlineSizingKey = sizingKey;
         previewDOM.style.display = 'inline-block';
         previewDOM.style.boxSizing = 'border-box';
-        previewDOM.style.overflow = 'visible';
+        previewDOM.style.overflow = '';
         previewDOM.style.height = 'auto';
         previewDOM.style.minHeight = `${height}px`;
         previewDOM.style.lineHeight = `${height}px`;
         previewDOM.style.whiteSpace = 'nowrap';
         previewDOM.style.verticalAlign = 'middle';
         if (width !== null) {
-          previewDOM.style.minWidth = `${width}px`;
-          previewDOM.style.maxWidth = `${width}px`;
-          dom.style.minWidth = `${width}px`;
-          dom.style.maxWidth = `${width}px`;
+          previewDOM.style.minWidth = `min(${width}px, 100%)`;
+          previewDOM.style.maxWidth = `min(${width}px, 100%)`;
+          dom.style.minWidth = `min(${width}px, 100%)`;
+          dom.style.maxWidth = `min(${width}px, 100%)`;
         }
         dom.style.overflow = 'visible';
         dom.style.height = 'auto';
@@ -503,7 +555,7 @@ export const MathInline = Node.create({
 
       const resetInlineActiveSizing = (): void => {
         inlineSizingKey = '';
-        previewDOM.style.overflow = 'visible';
+        previewDOM.style.overflow = '';
         previewDOM.style.height = 'auto';
         dom.style.overflow = 'visible';
         dom.style.height = 'auto';
@@ -523,6 +575,7 @@ export const MathInline = Node.create({
         cancelU2Task();
         inlinePreviewActive = false;
         lastRenderedText = null;
+        dom.classList.remove('is-overflowing');
         dom.classList.add('math-inline-node--placeholder');
         if (isHeightMeasurementSuspended()) {
           previewDOM.replaceChildren();
@@ -542,6 +595,35 @@ export const MathInline = Node.create({
         applyInlineSizing();
       };
 
+      let inlineOverflowFrame: number | null = null;
+      const syncInlineOverflowClass = (): void => {
+        if (inlineOverflowFrame !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(inlineOverflowFrame);
+        }
+        const measure = (): void => {
+          inlineOverflowFrame = null;
+          if (destroyed || !inlinePreviewActive || isInlineEditing() || !dom.isConnected) {
+            return;
+          }
+          const container = dom.closest<HTMLElement>('p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote');
+          const containerWidth = container?.clientWidth ?? 0;
+          const katexEl = previewDOM.querySelector<HTMLElement>('.katex');
+          const contentWidth = Math.max(
+            previewDOM.scrollWidth,
+            katexEl ? Math.ceil(katexEl.scrollWidth) : 0,
+            katexEl ? Math.ceil(katexEl.getBoundingClientRect().width) : 0,
+          );
+          const overflows = containerWidth > 0 && contentWidth > containerWidth + 1;
+          dom.classList.toggle('is-overflowing', overflows);
+          previewDOM.style.verticalAlign = overflows ? 'middle' : 'baseline';
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          inlineOverflowFrame = requestAnimationFrame(measure);
+        } else {
+          measure();
+        }
+      };
+
       const activateInlinePreview = (): void => {
         inlinePreviewActive = true;
         dom.classList.remove('math-inline-node--placeholder');
@@ -552,6 +634,7 @@ export const MathInline = Node.create({
         renderPreview(node.textContent);
         resetInlineActiveSizing();
         previewDOM.style.display = 'inline-block';
+        syncInlineOverflowClass();
         if (isInlineEditing()) {
           restoreU2Task();
         } else {
@@ -612,7 +695,7 @@ export const MathInline = Node.create({
         if (isBlock) {
           renderPreview(node.textContent);
           previewDOM.style.display = '';
-          previewDOM.style.overflow = 'visible';
+          previewDOM.style.overflow = '';
           previewDOM.style.height = 'auto';
           previewDOM.style.minHeight = `${getBlockPreviewHeight()}px`;
           dom.style.contain = '';
@@ -693,10 +776,86 @@ export const MathInline = Node.create({
         }
       };
 
+      // Track horizontal drag on wide scrollable formulas so swiping to read a
+      // formula does not accidentally trigger raw LaTeX edit mode.
+      let touchStartX = 0;
+      let touchStartY = 0;
+      let suppressNextClick = false;
+      dom.addEventListener(
+        'touchstart',
+        (rawEvent) => {
+          const event = rawEvent as TouchEvent;
+          if (event.touches.length !== 1) return;
+          const touch = event.touches[0];
+          if (!touch) return;
+          touchStartX = touch.clientX;
+          touchStartY = touch.clientY;
+          suppressNextClick = false;
+        },
+        { passive: true },
+      );
+      dom.addEventListener(
+        'touchmove',
+        (rawEvent) => {
+          const event = rawEvent as TouchEvent;
+          if (suppressNextClick || event.touches.length !== 1) return;
+          const touch = event.touches[0];
+          if (!touch) return;
+          if (
+            Math.abs(touch.clientX - touchStartX) > 8 ||
+            Math.abs(touch.clientY - touchStartY) > 8
+          ) {
+            suppressNextClick = true;
+          }
+        },
+        { passive: true },
+      );
+
+      let editScrollTimer: number | null = null;
+      const scrollEditingBlockIntoView = (): void => {
+        if (!isBlock) return;
+        const ensureVisible = () => {
+          if (destroyed || !dom.isConnected || !dom.classList.contains('is-editing')) {
+            return;
+          }
+          const frame = dom.closest<HTMLElement>('.editor-frame');
+          if (!frame) {
+            dom.scrollIntoView({ block: 'nearest' });
+            return;
+          }
+          const frameRect = frame.getBoundingClientRect();
+          const domRect = dom.getBoundingClientRect();
+          const formatBar = document.querySelector<HTMLElement>('.mobile-format-bar');
+          const bottomObstacle = formatBar
+            ? Math.min(frameRect.bottom, formatBar.getBoundingClientRect().top)
+            : frameRect.bottom;
+          const visibleBottom = bottomObstacle - 16;
+          if (domRect.bottom > visibleBottom) {
+            frame.scrollTop += domRect.bottom - visibleBottom;
+          } else if (domRect.top < frameRect.top + 16) {
+            frame.scrollTop -= frameRect.top + 16 - domRect.top;
+          }
+        };
+        if (editScrollTimer !== null) {
+          window.clearTimeout(editScrollTimer);
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(ensureVisible);
+        }
+        editScrollTimer = window.setTimeout(() => {
+          editScrollTimer = null;
+          ensureVisible();
+        }, 320);
+      };
+
       // Handle clicking anywhere on the formula to enter edit mode.
       // The is-editing class is managed by the MathFocusDecoration plugin,
       // so the node view no longer needs to subscribe to editor events.
       dom.addEventListener('click', (event) => {
+        if (suppressNextClick) {
+          suppressNextClick = false;
+          return;
+        }
         if (!editor.isEditable) return;
         if (typeof getPos !== 'function') return;
         if (dom.classList.contains('is-editing')) return;
@@ -705,12 +864,17 @@ export const MathInline = Node.create({
         editor.chain().setTextSelection(pos + 1).focus().run();
         if (isBlock) {
           activateBlockPreview();
+          scrollEditingBlockIntoView();
         } else {
           activateInlinePreview();
         }
         event.preventDefault();
         event.stopPropagation();
       });
+
+      ensureMathOverflowResizeListener();
+      const overflowSyncHandler = isBlock ? syncBlockOverflowClass : syncInlineOverflowClass;
+      activeMathOverflowSyncCallbacks.add(overflowSyncHandler);
 
       mathLog('nodeView created:', node.textContent);
       if (isBlock) {
@@ -799,9 +963,11 @@ export const MathInline = Node.create({
           if (isBlock) {
             if (blockPreviewActive) {
               renderPreview(node.textContent);
+              syncBlockOverflowClass();
             } else if (isBlockMathSelected()) {
               activateBlockPreview();
             } else {
+              dom.classList.remove('is-overflowing');
               showBlockPlaceholder();
             }
           } else {
@@ -828,6 +994,19 @@ export const MathInline = Node.create({
         deselectNode() {},
         destroy() {
           destroyed = true;
+          activeMathOverflowSyncCallbacks.delete(overflowSyncHandler);
+          if (editScrollTimer !== null) {
+            window.clearTimeout(editScrollTimer);
+            editScrollTimer = null;
+          }
+          if (blockOverflowFrame !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(blockOverflowFrame);
+            blockOverflowFrame = null;
+          }
+          if (inlineOverflowFrame !== null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(inlineOverflowFrame);
+            inlineOverflowFrame = null;
+          }
           cancelU2Task();
           blockMathPlaceholderViews.delete(placeholderView);
           unregisterInlineGroup?.();
@@ -935,6 +1114,7 @@ export const MathInline = Node.create({
               if (dispatch) {
                 tr.replaceWith(pos, pos + $from.parent.nodeSize, textNode);
                 tr.setSelection(TextSelection.create(tr.doc, pos + delim.length));
+                tr.setMeta('skipMathAutoParse', true);
                 dispatch(tr.scrollIntoView());
               }
               return true;

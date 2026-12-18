@@ -16,6 +16,15 @@
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable
 
+# Keep Capacitor native plugin classes and reflective callback methods.
+-keep @com.getcapacitor.annotation.CapacitorPlugin public class * {
+    @com.getcapacitor.PluginMethod <methods>;
+    @com.getcapacitor.annotation.ActivityCallback <methods>;
+}
+-keep class com.marivell.editor.MarivellNativePlugin { *; }
+-keep class com.marivell.editor.MarivellSafStorage { *; }
+-keep class com.marivell.editor.MarivellWebViewClient { *; }
+
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile

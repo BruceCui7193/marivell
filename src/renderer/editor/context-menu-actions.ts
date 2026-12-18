@@ -9,10 +9,24 @@ const mod = isMac ? '⌘' : 'Ctrl+';
 
 async function readClipboardText(): Promise<string> {
   try {
-    return await navigator.clipboard.readText();
+    const text = await navigator.clipboard.readText();
+    if (text) {
+      return text;
+    }
   } catch {
-    return '';
+    // Fall through to native clipboard bridge (e.g. Android WebView).
   }
+
+  try {
+    const nativeClip = await window.markdownEditor?.readClipboard?.();
+    if (nativeClip?.text) {
+      return nativeClip.text;
+    }
+  } catch {
+    // ignore
+  }
+
+  return '';
 }
 
 interface ClipboardReadPayload {
@@ -53,6 +67,20 @@ async function readClipboardPayload(): Promise<ClipboardReadPayload> {
     // Fall through to readText, which works in narrower clipboard contexts.
   }
 
+  try {
+    const nativeClip = await window.markdownEditor?.readClipboard?.();
+    if (nativeClip && (nativeClip.text || nativeClip.html)) {
+      return {
+        text: nativeClip.text ?? '',
+        html: nativeClip.html ?? '',
+        markdown: '',
+        files: [],
+      };
+    }
+  } catch {
+    // ignore
+  }
+
   const text = await readClipboardText();
   return { text, html: '', markdown: '', files: [] };
 }
@@ -77,6 +105,13 @@ function runVisualPaste(editor: Editor, payload: ClipboardReadPayload): void {
 async function writeClipboardText(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
+    return;
+  } catch {
+    // Fall through to native clipboard bridge (e.g. Android WebView).
+  }
+
+  try {
+    await window.markdownEditor?.writeClipboard?.({ text });
   } catch {
     // ignore
   }

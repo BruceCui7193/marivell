@@ -61,11 +61,36 @@ export const MermaidBlock = Node.create({
     return {
       insertMermaidBlock:
         (code = '') =>
-        ({ commands }) =>
-          commands.insertContent({
-            type: this.name,
-            attrs: { code },
-          }),
+        ({ state, tr, dispatch }) => {
+          const mermaidNode = state.schema.nodes[this.name]?.create({ code });
+          if (!mermaidNode) {
+            return false;
+          }
+
+          const { $from } = state.selection;
+          // If the caret is inside a container (e.g. blockquote, list item),
+          // insert the Mermaid diagram cleanly at top-level after that container
+          // rather than nesting a diagram inside a quote/list.
+          if ($from.depth > 1) {
+            const insertPos = $from.after(1);
+            const paragraphNode = state.schema.nodes.paragraph?.create();
+            const nodesToInsert =
+              insertPos >= state.doc.content.size && paragraphNode
+                ? [mermaidNode, paragraphNode]
+                : [mermaidNode];
+            tr.insert(insertPos, nodesToInsert);
+            if (dispatch) {
+              dispatch(tr.scrollIntoView());
+            }
+            return true;
+          }
+
+          tr.replaceSelectionWith(mermaidNode, false);
+          if (dispatch) {
+            dispatch(tr.scrollIntoView());
+          }
+          return true;
+        },
     };
   },
 });

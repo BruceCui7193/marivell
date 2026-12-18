@@ -50,6 +50,7 @@ export const LIQUID_GLASS_SURFACE_SELECTOR = [
   '.mobile-format-bar',
   '.mobile-more-sheet',
   '.mobile-link-sheet',
+  '.mobile-language-sheet',
 ].join(',');
 
 const LIQUID_GLASS_ANIMATED_SURFACE_SELECTOR = [
@@ -65,6 +66,7 @@ const LIQUID_GLASS_ANIMATED_SURFACE_SELECTOR = [
   '.math-completion',
   '.mobile-more-sheet',
   '.mobile-link-sheet',
+  '.mobile-language-sheet',
 ].join(',');
 
 const LIQUID_GLASS_CONTAINER_SELECTOR = [
@@ -102,6 +104,7 @@ const state = {
   rafId: 0,
   nextFilterId: 0,
   mapCache: new Map<string, MapAssets>(),
+  lastDefsMarkup: '',
 };
 
 function surfaceHeight(t: number): number {
@@ -295,7 +298,7 @@ function isSurfaceVisible(element: HTMLElement): boolean {
   if (!element.isConnected) {
     return false;
   }
-  if (element.matches('.is-closed, .is-hidden, .is-source-hidden, .is-closing, .is-dragging')) {
+  if (element.matches('.is-closed, .is-hidden, .is-source-hidden, .is-closing, .is-dragging, .is-entering')) {
     return false;
   }
   if (element.closest('.code-block-node--placeholder')) {
@@ -386,6 +389,7 @@ function removeSvg(): void {
   state.svg?.remove();
   state.svg = null;
   state.defs = null;
+  state.lastDefsMarkup = '';
 }
 
 function buildFilterMarkup(
@@ -414,7 +418,14 @@ function buildFilterMarkup(
 
 function getMapAssets(width: number, height: number, radius: number, bezelWidth: number): MapAssets | null {
   const config = LIQUID_GLASS_CONFIG;
-  const scaleFactor = Math.min(1, config.maxMapSize / Math.max(width, height));
+  const isCompactDevice =
+    typeof window !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    (navigator.maxTouchPoints > 0 || window.innerWidth <= 900);
+  const effectiveMaxMapSize = isCompactDevice
+    ? Math.min(config.maxMapSize, 256)
+    : config.maxMapSize;
+  const scaleFactor = Math.min(1, effectiveMaxMapSize / Math.max(width, height));
   const mapWidth = Math.max(8, Math.round(width * scaleFactor));
   const mapHeight = Math.max(8, Math.round(height * scaleFactor));
   const mapRadius = Math.max(2, radius * scaleFactor);
@@ -456,9 +467,14 @@ function renderDefs(): void {
   if (!state.defs) {
     return;
   }
-  state.defs.innerHTML = Array.from(state.entries.values())
+  const nextMarkup = Array.from(state.entries.values())
     .map((entry) => entry.filterMarkup)
     .join('');
+  if (nextMarkup === state.lastDefsMarkup) {
+    return;
+  }
+  state.lastDefsMarkup = nextMarkup;
+  state.defs.innerHTML = nextMarkup;
 }
 
 function getLayoutPosition(element: HTMLElement): { left: number; top: number } {

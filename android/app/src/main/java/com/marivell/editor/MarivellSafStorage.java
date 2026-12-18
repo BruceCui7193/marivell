@@ -170,6 +170,13 @@ public final class MarivellSafStorage {
         String mimeType = inferMimeType(fileName, null);
         boolean saveAtDocumentRoot = "document".equalsIgnoreCase(destination);
 
+        Uri documentUri = null;
+        if (currentDocPath != null && !currentDocPath.trim().isEmpty()) {
+            try {
+                documentUri = Uri.parse(currentDocPath.trim());
+            } catch (Exception ignored) {}
+        }
+
         for (Uri treeUri : getTreeUris(context)) {
             try {
                 DocumentFile root = DocumentFile.fromTreeUri(context, treeUri);
@@ -177,11 +184,20 @@ public final class MarivellSafStorage {
                     continue;
                 }
 
-                DocumentFile targetDirectory = root;
+                DocumentFile baseDirectory = root;
+                List<String> docDirSegments = relativeDirectorySegments(documentUri, treeUri);
+                if (!docDirSegments.isEmpty()) {
+                    DocumentFile resolvedDocDir = findDocumentBySegments(root, docDirSegments);
+                    if (resolvedDocDir != null && resolvedDocDir.isDirectory()) {
+                        baseDirectory = resolvedDocDir;
+                    }
+                }
+
+                DocumentFile targetDirectory = baseDirectory;
                 if (!saveAtDocumentRoot) {
-                    targetDirectory = root.findFile("assets");
+                    targetDirectory = baseDirectory.findFile("assets");
                     if (targetDirectory == null) {
-                        targetDirectory = root.createDirectory("assets");
+                        targetDirectory = baseDirectory.createDirectory("assets");
                     }
                     if (targetDirectory == null || !targetDirectory.isDirectory()) {
                         continue;
@@ -574,6 +590,9 @@ public final class MarivellSafStorage {
             return null;
         }
         List<String> segments = uri.getPathSegments();
+        if (segments.size() >= 4 && "tree".equals(segments.get(0)) && "document".equals(segments.get(2))) {
+            return segments.get(3);
+        }
         if (segments.size() >= 2) {
             String kind = segments.get(0);
             if ("document".equals(kind) || "tree".equals(kind)) {

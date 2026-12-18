@@ -84,6 +84,9 @@ export interface MarivellNativePlugin {
   getAppInfo(): Promise<AppInfo>;
   setTheme(options: { theme: ThemeMode }): Promise<void>;
   getInitialDocument(): Promise<{ document: OpenedDocument | null }>;
+  readClipboard(): Promise<{ text?: string; html?: string }>;
+  writeClipboard(options: { text: string; html?: string }): Promise<{ written?: boolean }>;
+  exitApp(): Promise<void>;
   addListener(
     eventName: 'documentOpened',
     listenerFunc: (doc: OpenedDocument) => void,
@@ -471,6 +474,27 @@ export function createAndroidMarkdownEditorApi(): MarkdownEditorApi {
 
     openExternal: async (url: string) =>
       MarivellNative.openExternal({ url }),
+
+    readClipboard: async () => {
+      try {
+        const result = await MarivellNative.readClipboard();
+        return {
+          text: result.text ?? '',
+          html: result.html ?? '',
+        };
+      } catch {
+        return null;
+      }
+    },
+
+    writeClipboard: async (payload: { text: string; html?: string }) => {
+      try {
+        const result = await MarivellNative.writeClipboard(payload);
+        return Boolean(result.written ?? true);
+      } catch {
+        return false;
+      }
+    },
 
     exportClipboardDebug: () => Promise.resolve(null),
 

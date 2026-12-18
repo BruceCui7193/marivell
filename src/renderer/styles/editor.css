@@ -1497,6 +1497,16 @@
   color: var(--ui-text);
 }
 
+.outline-item.is-virtual {
+  display: flex;
+  align-items: center;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .outline-item.level-2 {
   padding-left: 22px;
 }
@@ -1543,6 +1553,12 @@
   padding: 0;
 }
 
+.editor-frame.is-loading {
+  overflow: hidden;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
 .editor-loading {
   position: absolute;
   inset: 18px 20px auto;
@@ -1560,7 +1576,11 @@
 }
 
 .editor-loading--mode-switch {
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  height: 100%;
   z-index: 8;
   display: inline-flex;
   align-items: center;
@@ -1569,6 +1589,11 @@
   border: 0;
   border-radius: 30px;
   background: color-mix(in srgb, var(--ui-bg-strong) 86%, transparent);
+  pointer-events: auto;
+  touch-action: none;
+  overscroll-behavior: contain;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .editor-loading__spinner {
@@ -1642,7 +1667,7 @@
 }
 
 .search-panel__replace.is-open {
-  max-height: 56px;
+  max-height: 140px;
   opacity: 1;
   transform: translateY(0);
 }
@@ -1815,8 +1840,14 @@
 .editor-surface ul[data-type='taskList'] li > label {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
   margin: 0;
+}
+
+.editor-surface ul[data-type='taskList'] li > label input[type='checkbox'] {
+  accent-color: var(--ui-accent);
+  cursor: pointer;
 }
 
 .editor-surface ul[data-type='taskList'] li > div {
@@ -1873,9 +1904,10 @@
   font-family: "Cascadia Code", "JetBrains Mono", monospace;
 }
 
+.editor-surface pre.code-block-node__pre,
 .code-block-node__pre {
   margin: 0;
-  padding-bottom: 56px;
+  padding: 18px 20px 64px;
   overflow: auto;
 }
 
@@ -1984,6 +2016,41 @@
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
+}
+
+.code-block-node__copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--ui-border) 88%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ui-bg) 84%, transparent);
+  color: var(--ui-text-soft);
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    color 140ms ease,
+    transform 120ms ease;
+}
+
+.code-block-node__copy:hover {
+  border-color: color-mix(in srgb, var(--ui-accent) 44%, var(--ui-border));
+  color: var(--ui-text);
+}
+
+.code-block-node__copy:active {
+  transform: scale(0.92);
+}
+
+.code-block-node__copy.is-copied {
+  border-color: color-mix(in srgb, var(--ui-accent) 56%, var(--ui-border));
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
 }
 
 .code-block-node__language-picker {
@@ -2141,6 +2208,16 @@
   background: color-mix(in srgb, var(--ui-accent) 8%, transparent);
   font-size: 0.92rem;
   text-align: left;
+}
+
+:root[data-theme='dark'] .editor-surface table,
+:root[data-theme='dark'] .editor-surface th,
+:root[data-theme='dark'] .editor-surface td {
+  border-color: color-mix(in srgb, var(--ui-text) 22%, var(--ui-border));
+}
+
+:root[data-theme='dark'] .editor-surface th {
+  background: color-mix(in srgb, var(--ui-accent) 16%, transparent);
 }
 
 /* Disable residual column-resize chrome if any plugin left styles behind */
@@ -2498,6 +2575,9 @@
 
 .mermaid-node__preview {
   padding: 18px;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 
 .footnote-definition-node__content {
@@ -2758,6 +2838,7 @@
 /* Base block math style (non-editing) */
 .math-block-node {
   display: block;
+  max-width: 100%;
   margin: 0.45em 0;
   contain: layout style;
   content-visibility: auto;
@@ -2766,10 +2847,90 @@
 }
 
 .math-block-node .math-node-preview {
-  /* Keep display math as a normal block so KaTeX reserves the right edge
-     for \tag; flex sizing makes the tag overlap the formula's last terms. */
+  /* Keep display math as a normal block with visible overflow by default so
+     tall formulas are never vertically clipped; only formulas wider than the
+     container enable horizontal scrolling via .is-overflowing. */
   display: block;
+  max-width: 100%;
+  overflow: visible;
   text-align: center;
+}
+
+.math-block-node.is-overflowing .math-node-preview {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  scrollbar-width: thin;
+  padding-bottom: 4px;
+}
+
+.math-block-node .katex-display {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* Keep display math \tag in flex flow so tags never overlap formula terms on
+   desktop or mobile, while short equations stay dead-centered and tags stay
+   flush right. */
+.math-block-node .katex-display > .katex > .katex-html:has(> .tag) {
+  display: flex;
+  align-items: baseline;
+  width: max-content;
+  min-width: 100%;
+}
+
+.math-block-node .katex-display > .katex > .katex-html:has(> .tag)::before {
+  content: "";
+  flex: 1 0 0;
+  min-width: 0;
+}
+
+.math-block-node .katex-display > .katex > .katex-html:has(> .tag) > :not(.tag) {
+  flex: 0 0 auto;
+}
+
+.math-block-node .katex-display > .katex > .katex-html > .tag {
+  position: static;
+  right: auto;
+  flex: 1 0 0;
+  min-width: max-content;
+  display: inline-flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  padding-left: 0;
+}
+
+.math-block-node .katex-display > .katex > .katex-html > .tag::before {
+  content: "";
+  flex: 0 0 1.25em;
+}
+
+.math-inline-node {
+  max-width: 100%;
+}
+
+/* Keep default inline math single-line and overflow: visible so CSS
+   inline-block preserves KaTeX's true mathematical baseline alignment with
+   surrounding text, while allowing wide inline formulas to measure their full
+   width and opt into horizontal scrolling via .is-overflowing instead of
+   wrapping into stacked fragments. */
+.math-inline-node:not(.is-editing) > .math-node-preview {
+  white-space: nowrap;
+}
+
+.math-inline-node.is-overflowing:not(.is-editing) > .math-node-preview {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  scrollbar-width: none;
+}
+
+.math-inline-node.is-overflowing:not(.is-editing) > .math-node-preview::-webkit-scrollbar {
+  display: none;
 }
 
 /* Markdown's blank line after closing $$ is structural, not visible content. */
@@ -2852,6 +3013,18 @@
   caret-color: transparent !important;
 }
 
+/* Let horizontal touch/trackpad scrolling pass directly into wide formula previews.
+   Tapping/clicking still bubbles to the wrapper click listener to enter edit mode. */
+.math-node-wrapper.math-block-node:not(.is-editing) > .math-node-content {
+  pointer-events: none;
+}
+
+@media (max-width: 768px), (hover: none), (pointer: coarse) {
+  .math-node-wrapper.math-inline-node:not(.is-editing) > .math-node-content {
+    pointer-events: none;
+  }
+}
+
 /* When editing, restore normal layout and styling */
 .math-node-wrapper.is-editing .math-node-content {
   position: static;
@@ -2891,8 +3064,10 @@
 
 .math-inline-node.is-editing {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
   background: color-mix(in srgb, var(--ui-accent) 5%, transparent);
   border: 1px dashed var(--ui-accent-soft, rgba(77, 117, 146, 0.3));
   border-radius: 4px;
@@ -2908,6 +3083,10 @@
 .math-inline-node.is-editing .math-node-preview {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
   opacity: 0.85;
   border-left: 1px solid var(--ui-border, rgba(128, 128, 128, 0.2));
   padding-left: 8px;
@@ -2938,6 +3117,10 @@
 
 .math-block-node.is-editing .math-node-preview {
   display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
   text-align: center;
   border-top: 1px dashed var(--ui-border, rgba(128, 128, 128, 0.2));
   padding-top: 12px;
@@ -3866,6 +4049,225 @@
   font-size: 13px;
 }
 
+.settings-subsection {
+  display: grid;
+  gap: 8px;
+}
+
+.settings-subsection__label {
+  color: var(--ui-text-soft);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.settings-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--ui-border) 82%, transparent);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--ui-bg) 72%, transparent);
+}
+
+.settings-segmented__item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ui-text-soft);
+  font-size: 13px;
+  font-weight: 600;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-motion-ease),
+    border-color var(--ui-motion-fast) var(--ui-motion-ease),
+    color var(--ui-motion-fast) var(--ui-motion-ease),
+    box-shadow var(--ui-motion-fast) var(--ui-motion-ease),
+    transform var(--ui-motion-fast) var(--ui-motion-ease);
+}
+
+.settings-segmented__item:hover:not(.is-active) {
+  color: var(--ui-text);
+  background: color-mix(in srgb, var(--ui-bg-strong) 48%, transparent);
+}
+
+.settings-segmented__item.is-active {
+  border-color: color-mix(in srgb, var(--ui-accent) 34%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-bg-strong) 92%, var(--ui-accent-soft));
+  color: var(--ui-accent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ui-text) 8%, transparent);
+}
+
+.settings-segmented__item:active {
+  transform: scale(0.96);
+}
+
+.settings-language-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 460px;
+}
+
+.settings-language-card {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 11px;
+  min-height: 60px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--ui-border) 86%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ui-bg-strong) 62%, transparent);
+  color: var(--ui-text);
+  text-align: left;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-motion-ease),
+    border-color var(--ui-motion-fast) var(--ui-motion-ease),
+    box-shadow var(--ui-motion-fast) var(--ui-motion-ease),
+    transform var(--ui-motion-fast) var(--ui-motion-ease);
+}
+
+.settings-language-card:hover {
+  border-color: color-mix(in srgb, var(--ui-accent) 40%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-accent-soft) 56%, var(--ui-bg-strong));
+  transform: translateY(-1px);
+}
+
+.settings-language-card.is-active {
+  border-color: color-mix(in srgb, var(--ui-accent) 56%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-accent-soft) 84%, var(--ui-bg-strong));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ui-accent) 26%, transparent),
+    0 4px 14px color-mix(in srgb, var(--ui-accent) 12%, transparent);
+}
+
+.settings-language-card:active {
+  transform: scale(0.97);
+}
+
+.settings-language-card__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid color-mix(in srgb, var(--ui-border) 82%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--ui-bg) 85%, transparent);
+  color: var(--ui-text);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.settings-language-card.is-active .settings-language-card__badge {
+  border-color: color-mix(in srgb, var(--ui-accent) 36%, transparent);
+  background: var(--ui-accent);
+  color: var(--ui-bg-strong);
+}
+
+.settings-language-card__meta,
+.settings-palette-card__meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-language-card__title,
+.settings-palette-card__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.settings-language-card__sub,
+.settings-palette-card__desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-text-soft);
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+
+.settings-language-card__check,
+.settings-palette-card__check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--ui-accent);
+}
+
+.settings-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+  gap: 8px;
+}
+
+.settings-palette-card {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--ui-border) 84%, transparent);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--ui-bg-strong) 62%, transparent);
+  color: var(--ui-text);
+  text-align: left;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-motion-ease),
+    border-color var(--ui-motion-fast) var(--ui-motion-ease),
+    box-shadow var(--ui-motion-fast) var(--ui-motion-ease),
+    transform var(--ui-motion-fast) var(--ui-motion-ease);
+}
+
+.settings-palette-card:hover {
+  border-color: color-mix(in srgb, var(--ui-accent) 40%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-accent-soft) 52%, var(--ui-bg-strong));
+  transform: translateY(-1px);
+}
+
+.settings-palette-card.is-active {
+  border-color: color-mix(in srgb, var(--ui-accent) 58%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-accent-soft) 84%, var(--ui-bg-strong));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--ui-accent) 26%, transparent),
+    0 4px 12px color-mix(in srgb, var(--ui-accent) 12%, transparent);
+}
+
+.settings-palette-card:active {
+  transform: scale(0.97);
+}
+
+.settings-palette-card__swatch {
+  display: block;
+  width: 26px;
+  height: 26px;
+  border: 1.5px solid color-mix(in srgb, var(--ui-bg-strong) 84%, var(--ui-border));
+  border-radius: 999px;
+  box-shadow:
+    0 2px 6px color-mix(in srgb, var(--ui-text) 14%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.5);
+}
+
+.settings-palette-card.is-active .settings-palette-card__title,
+.settings-language-card.is-active .settings-language-card__title {
+  color: var(--ui-accent);
+}
+
 .settings-colors {
   display: grid;
   gap: 8px;
@@ -4120,7 +4522,16 @@
   border-radius: 12px;
   isolation: isolate;
   transform-origin: top left;
-  animation: contextMenuIn var(--motion-duration-menu) var(--motion-ease-menu);
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity var(--motion-duration-menu) var(--motion-ease-menu),
+    transform var(--motion-duration-menu) var(--motion-ease-menu);
+}
+
+.image-action-menu.is-entering {
+  opacity: 0;
+  transform: scale(0.95);
 }
 
 .image-action-menu__title {
@@ -4329,11 +4740,58 @@
   }
 }
 
-/* Dialogs */
+/* Prevent accidental text selection on UI controls across desktop and mobile */
+.toolbar,
+.toolbar-reveal,
+.toolbar-menu,
+.toolbar-submenu,
+.toolbar-compact-panel,
+.theme-panel,
+.sidebar,
+.status-bar,
+.context-menu,
+.image-action-menu,
+.math-completion,
+.search-panel,
+.settings-dialog,
+.app-dialog,
+.code-block-node__toolbar,
+.mobile-header,
+.mobile-format-bar,
+.mobile-more-sheet,
+.mobile-link-sheet,
+.mobile-language-sheet {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.settings-dialog input,
+.settings-dialog textarea,
+.settings-about,
+.app-dialog input,
+.app-dialog textarea,
+.search-panel input,
+.toolbar-submenu input,
+.code-block-node__toolbar input,
+.mobile-link-sheet input,
+.mobile-language-sheet input {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* Dialogs: two-frame transition prevents first-open animation drops */
 .app-dialog-overlay,
 .settings-dialog-overlay {
   background-color: color-mix(in srgb, #0b1220 14%, transparent);
-  animation: uiOverlayIn var(--ui-motion-base) var(--ui-motion-ease);
+  opacity: 1;
+  transition: opacity var(--ui-motion-base) var(--ui-motion-ease);
+}
+
+.app-dialog-overlay.is-entering,
+.settings-dialog-overlay.is-entering {
+  opacity: 0;
 }
 
 :root[data-theme='dark'] .app-dialog-overlay,
@@ -4344,7 +4802,17 @@
 .app-dialog,
 .settings-dialog {
   transform-origin: center center;
-  animation: uiDialogIn var(--ui-motion-emphasis) var(--ui-motion-ease);
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity var(--ui-motion-emphasis) var(--ui-motion-ease),
+    transform var(--ui-motion-emphasis) var(--ui-motion-ease);
+}
+
+.app-dialog.is-entering,
+.settings-dialog.is-entering {
+  opacity: 0;
+  transform: translateY(10px) scale(0.965);
 }
 
 .settings-section {
@@ -4453,7 +4921,20 @@
 }
 
 /* Popovers and menus */
-.context-menu,
+.context-menu {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  animation: none;
+  transition:
+    opacity var(--ui-motion-base) var(--ui-motion-ease),
+    transform var(--ui-motion-base) var(--ui-motion-ease);
+}
+
+.context-menu.is-entering {
+  opacity: 0;
+  transform: translateY(-5px) scale(0.975);
+}
+
 .toolbar-menu,
 .toolbar-compact-panel,
 .image-action-menu,
@@ -4471,6 +4952,19 @@
 .toolbar-submenu.is-closed,
 .theme-panel.is-closed {
   transform: translateY(-6px) scale(0.98);
+}
+
+@starting-style {
+  .toolbar-submenu.is-open,
+  .theme-panel.is-open {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+
+  .search-panel.is-open {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
 }
 
 .code-block-node__language-menu {

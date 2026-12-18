@@ -1,12 +1,16 @@
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import {
+  MarivellNative,
   createAndroidMarkdownEditorApi,
 } from './android-bridge';
 import {
   createWebFallbackMarkdownEditorApi,
 } from './web-fallback-bridge';
-import type { PlatformKind } from './runtime';
+import {
+  syncMobileLayoutAttributes,
+  type PlatformKind,
+} from './runtime';
 
 let visualViewportInstalled = false;
 let backButtonInstalled = false;
@@ -22,52 +26,57 @@ function installVisualViewportVariables(): void {
   visualViewportInstalled = true;
 
   const root = document.documentElement;
-  const initialViewport = window.visualViewport;
-  let baselineHeight = Math.round(
-    initialViewport?.height ?? window.innerHeight,
-  );
-  let lastWidth = Math.round(
-    initialViewport?.width ?? window.innerWidth,
-  );
+  let baselineHeight = Math.round(window.innerHeight);
+  let lastWidth = Math.round(window.innerWidth);
   let prevOpen = false;
 
   const update = (): void => {
     const viewport = window.visualViewport;
-    const currentWidth = Math.round(
-      viewport?.width ?? window.innerWidth,
-    );
-    const currentHeight = Math.round(
-      viewport?.height ?? window.innerHeight,
-    );
+    const layoutWidth = Math.round(window.innerWidth);
+    const layoutHeight = Math.round(window.innerHeight);
+    const vvHeight = Math.round(viewport?.height ?? layoutHeight);
     const viewportOffsetTop = Math.round(viewport?.offsetTop ?? 0);
 
-    if (Math.abs(currentWidth - lastWidth) > 40) {
-      lastWidth = currentWidth;
-      baselineHeight = currentHeight;
-    } else if (currentHeight > baselineHeight) {
-      baselineHeight = currentHeight;
+    if (Math.abs(layoutWidth - lastWidth) > 40) {
+      lastWidth = layoutWidth;
+      baselineHeight = layoutHeight;
+    } else if (layoutHeight > baselineHeight) {
+      baselineHeight = layoutHeight;
     }
 
-    const overlayInset = Math.max(
-      0,
-      window.innerHeight - currentHeight - viewportOffsetTop,
-    );
-    const resizeShrink = Math.max(
-      0,
-      baselineHeight - currentHeight,
-    );
-    const keyboardHeight = Math.max(overlayInset, resizeShrink);
+    // On Android WebView with adjustResize + interactive-widget=resizes-content,
+    // window.innerHeight shrinks cleanly for the IME while visualViewport.height
+    // can transiently double-subtract the IME height during transition frames.
+    // Once layoutHeight shrinks relative to baselineHeight, trust layoutHeight
+    // and keep overlayInset at 0 so fixed/bottom bars never jump toward the top.
+    const layoutShrink = Math.max(0, baselineHeight - layoutHeight);
+    const layoutResized = layoutShrink > 12;
+
+    const effectiveHeight = layoutResized
+      ? layoutHeight
+      : Math.min(layoutHeight, vvHeight);
+    const overlayInset = layoutResized
+      ? 0
+      : Math.max(0, layoutHeight - vvHeight - viewportOffsetTop);
+    const keyboardHeight = layoutResized
+      ? layoutShrink
+      : Math.max(overlayInset, Math.max(0, baselineHeight - vvHeight));
     const isKeyboardOpen = keyboardHeight > 120;
+
+    if (window.scrollY !== 0) {
+      window.scrollTo(0, 0);
+    }
 
     root.style.setProperty(
       '--visual-viewport-height',
-      `${currentHeight}px`,
+      `${effectiveHeight}px`,
     );
     root.style.setProperty(
       '--keyboard-inset-bottom',
       `${Math.round(overlayInset)}px`,
     );
     root.dataset.keyboardOpen = isKeyboardOpen ? 'true' : 'false';
+    syncMobileLayoutAttributes();
 
     if (isKeyboardOpen !== prevOpen) {
       prevOpen = isKeyboardOpen;
@@ -92,6 +101,17 @@ function installVisualViewportVariables(): void {
   document.addEventListener('focusout', scheduleDelayedUpdate);
 }
 
+export async function exitAndroidApp(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) {
+    return;
+  }
+  try {
+    await MarivellNative.exitApp();
+  } catch {
+    await App.exitApp().catch(() => undefined);
+  }
+}
+
 function installAndroidBackButtonHandler(): void {
   if (backButtonInstalled) {
     return;
@@ -99,13 +119,17 @@ function installAndroidBackButtonHandler(): void {
   backButtonInstalled = true;
 
   void App.addListener('backButton', ({ canGoBack }) => {
+    // Dispatch on document with bubbles=true so window capture-phase overlay
+    // listeners ALWAYS run before window bubble-phase root exit listeners,
+    // regardless of React effect re-registration order.
     const event = new CustomEvent('marivell:android-back', {
+      bubbles: true,
       cancelable: true,
     });
-    const notPrevented = window.dispatchEvent(event);
+    const notPrevented = document.dispatchEvent(event);
 
     if (notPrevented && !canGoBack) {
-      void App.minimizeApp().catch(() => undefined);
+      void exitAndroidApp();
     }
   }).catch(() => undefined);
 }
@@ -134,6 +158,7 @@ export function installPlatformBridge(): PlatformKind {
   if (Capacitor.isNativePlatform()) {
     window.markdownEditor = createAndroidMarkdownEditorApi();
     document.documentElement.dataset.platform = 'android';
+    syncMobileLayoutAttributes();
     installVisualViewportVariables();
     installAndroidBackButtonHandler();
     return 'android';
@@ -141,6 +166,7 @@ export function installPlatformBridge(): PlatformKind {
 
   window.markdownEditor = createWebFallbackMarkdownEditorApi();
   document.documentElement.dataset.platform = 'web';
+  syncMobileLayoutAttributes();
   installVisualViewportVariables();
   return 'web';
 }

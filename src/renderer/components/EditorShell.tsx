@@ -21,7 +21,7 @@ import type { DocumentStats, EditorDocumentState } from '../App';
 import type { GlassEffect, ThemePalette } from '../theme';
 import Toolbar from './Toolbar';
 import MobileToolbar from './MobileToolbar';
-import { isAndroidRuntime, isTouchDevice, useIsMobileLayout } from '../platform';
+import { exitAndroidApp, isAndroidRuntime, isTouchDevice, useIsMobileLayout } from '../platform';
 import StatusBar from './StatusBar';
 import Sidebar from './Sidebar';
 import SourceEditor, { type SourceCursorInfo } from './SourceEditor';
@@ -900,15 +900,24 @@ const EditorViewport = memo(function EditorViewport({
   onSourceContextMenu,
   onVisualContextMenu,
 }: EditorViewportProps) {
+  const loadingTop = loading ? editorFrameRef.current?.scrollTop ?? 0 : 0;
+
   return (
     <div
       ref={editorFrameRef}
-      className={sourceMode ? 'editor-frame is-source' : 'editor-frame'}
+      className={['editor-frame', sourceMode ? 'is-source' : '', loading ? 'is-loading' : '']
+        .filter(Boolean)
+        .join(' ')}
       onMouseDown={onFrameMouseDown}
       onContextMenu={sourceMode ? undefined : onVisualContextMenu}
     >
       {loading ? (
-        <div className="editor-loading editor-loading--mode-switch" role="status" aria-live="polite">
+        <div
+          className="editor-loading editor-loading--mode-switch"
+          role="status"
+          aria-live="polite"
+          style={loadingTop > 0 ? { top: `${loadingTop}px` } : undefined}
+        >
           <span className="editor-loading__spinner" />
           <span>{translate('loadingDocument')}</span>
         </div>
@@ -1036,21 +1045,38 @@ const SearchPanel = memo(function SearchPanel({
           {translate('close')}
         </button>
       </div>
-      <div className={replaceVisible ? 'search-panel__row search-panel__replace is-open' : 'search-panel__row search-panel__replace is-closed'}>
+      <div
+        aria-hidden={!replaceVisible}
+        className={replaceVisible ? 'search-panel__row search-panel__replace is-open' : 'search-panel__row search-panel__replace is-closed'}
+      >
           <input
             ref={replaceInputRef}
             className="search-panel__input"
+            disabled={!replaceVisible}
             onChange={onReplacementChange}
             onKeyDown={handleInputKeyDown}
             placeholder={translate('replaceWith')}
             spellCheck={false}
+            tabIndex={replaceVisible ? 0 : -1}
             type="text"
             value={replacement}
           />
-          <button className="search-panel__button" onClick={onReplaceCurrent} type="button">
+          <button
+            className="search-panel__button"
+            disabled={!replaceVisible}
+            onClick={onReplaceCurrent}
+            tabIndex={replaceVisible ? 0 : -1}
+            type="button"
+          >
             {translate('replaceCurrent')}
           </button>
-          <button className="search-panel__button" onClick={onReplaceAll} type="button">
+          <button
+            className="search-panel__button"
+            disabled={!replaceVisible}
+            onClick={onReplaceAll}
+            tabIndex={replaceVisible ? 0 : -1}
+            type="button"
+          >
             {translate('replaceAll')}
           </button>
         </div>
@@ -1093,6 +1119,8 @@ export default function EditorShell({
   const initialContentRef = useRef<JSONContent>(createEmptyDocument());
   const documentPathRef = useRef(document.path);
   const documentMarkdownRef = useRef(document.markdown);
+  const savedMarkdownRef = useRef(document.savedMarkdown);
+  const suppressTaskKeyboardUntilRef = useRef(0);
   const largeDocumentModeRef = useRef(document.markdown.length >= LARGE_DOCUMENT_THRESHOLD);
   const visualMarkdownRef = useRef(document.markdown);
   const visualStatsRef = useRef(document.stats);
@@ -1172,6 +1200,8 @@ export default function EditorShell({
   const lastAnchorRestoredScrollTopRef = useRef<number | null>(null);
   const keepAtBottomRef = useRef(false);
   const isMobileLayout = useIsMobileLayout();
+  const isMobileLayoutRef = useRef(isMobileLayout);
+  isMobileLayoutRef.current = isMobileLayout;
   const [toolbarVisible, setToolbarVisible] = useState(() => {
     return window.localStorage.getItem('markdown-editor-toolbar') !== 'hidden';
   });
@@ -1188,6 +1218,8 @@ export default function EditorShell({
   const [sourceDraft, setSourceDraft] = useState(document.markdown);
   const [liveStats, setLiveStats] = useState(document.stats);
   const [liveDirty, setLiveDirty] = useState(document.dirty);
+  const liveDirtyRef = useRef(liveDirty);
+  liveDirtyRef.current = liveDirty;
   const [loadingExternalDocument, setLoadingExternalDocument] = useState(false);
   const sourceModeRef = useRef(sourceMode);
   const sourceDraftRef = useRef(sourceDraft);
@@ -1240,6 +1272,10 @@ export default function EditorShell({
   useEffect(() => {
     documentMarkdownRef.current = document.markdown;
   }, [document.markdown]);
+
+  useEffect(() => {
+    savedMarkdownRef.current = document.savedMarkdown;
+  }, [document.savedMarkdown]);
 
   useEffect(() => {
     visualMarkdownRef.current = document.markdown;
@@ -1675,14 +1711,32 @@ export default function EditorShell({
     const target = event.target as HTMLElement;
     const link = target?.closest('a[href]') as HTMLAnchorElement | null;
 
-    if (link && ('metaKey' in event || 'ctrlKey' in event)) {
-      const keyboardLikeEvent = event as Event & { metaKey?: boolean; ctrlKey?: boolean };
-      if (!(keyboardLikeEvent.metaKey || keyboardLikeEvent.ctrlKey)) {
-        return false;
+    if (link) {
+      if (isMobileLayoutRef.current || isTouchDevice()) {
+        const href = link.getAttribute('href') || link.href || '';
+        if (href) {
+          event.preventDefault();
+          if (window.document.activeElement instanceof HTMLElement) {
+            window.document.activeElement.blur();
+          }
+          window.dispatchEvent(
+            new CustomEvent('marivell:mobile-link-tap', {
+              detail: { href },
+            }),
+          );
+          return true;
+        }
       }
 
-      void window.markdownEditor.openExternal(link.href);
-      return true;
+      if ('metaKey' in event || 'ctrlKey' in event) {
+        const keyboardLikeEvent = event as Event & { metaKey?: boolean; ctrlKey?: boolean };
+        if (!(keyboardLikeEvent.metaKey || keyboardLikeEvent.ctrlKey)) {
+          return false;
+        }
+
+        void window.markdownEditor.openExternal(link.href);
+        return true;
+      }
     }
 
     return false;
@@ -1698,6 +1752,53 @@ export default function EditorShell({
       handleDOMEvents: {
         copy: handleEditorCopy,
         cut: handleEditorCut,
+        pointerdown: (_view: TiptapEditor['view'], event: globalThis.PointerEvent) => {
+          const target = event.target as HTMLElement | null;
+          if (
+            target?.closest("ul[data-type='taskList'] li > label") &&
+            (isMobileLayoutRef.current || isTouchDevice()) &&
+            window.document.documentElement.dataset.keyboardOpen !== 'true'
+          ) {
+            suppressTaskKeyboardUntilRef.current = performance.now() + 400;
+          }
+          return false;
+        },
+        click: (_view: TiptapEditor['view'], event: globalThis.MouseEvent) => {
+          if (!(isMobileLayoutRef.current || isTouchDevice())) {
+            return false;
+          }
+          const target = event.target as HTMLElement | null;
+          const link = target?.closest('a[href]') as HTMLAnchorElement | null;
+          if (!link) {
+            return false;
+          }
+          const domSelection = window.getSelection();
+          if (domSelection && !domSelection.isCollapsed) {
+            return false;
+          }
+          const href = link.getAttribute('href') || link.href || '';
+          if (!href) {
+            return false;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          if (window.document.activeElement instanceof HTMLElement) {
+            window.document.activeElement.blur();
+          }
+          window.dispatchEvent(
+            new CustomEvent('marivell:mobile-link-tap', {
+              detail: { href },
+            }),
+          );
+          return true;
+        },
+        focus: (view: TiptapEditor['view']) => {
+          if (performance.now() < suppressTaskKeyboardUntilRef.current) {
+            view.dom.blur();
+            return true;
+          }
+          return false;
+        },
         mousemove: (_view: TiptapEditor['view'], event: globalThis.MouseEvent) => {
           const currentEditor = editorRef.current;
           const domSelection = window.getSelection();
@@ -1731,7 +1832,7 @@ export default function EditorShell({
       armSkipNextDocChange();
 
       ensureEditableSelectionAtDocumentStart(nextEditor);
-      if (!isAndroidRuntime() && !isTouchDevice()) {
+      if (!isAndroidRuntime() && !isTouchDevice() && !isMobileLayoutRef.current) {
         nextEditor.commands.focus('start');
       }
     },
@@ -1851,6 +1952,16 @@ export default function EditorShell({
         visualMarkdownRef.current = markdown;
         visualStatsRef.current = stats;
         lastEmittedMarkdownRef.current = markdown;
+        const normalizedCurrent = markdown.replace(/\r\n/g, '\n');
+        const normalizedSaved = savedMarkdownRef.current.replace(/\r\n/g, '\n');
+        const nextDirty = normalizedCurrent !== normalizedSaved;
+        if (windowDirtyRef.current !== nextDirty) {
+          windowDirtyRef.current = nextDirty;
+          setLiveDirty(nextDirty);
+          onDocumentMetaChange(nextDirty);
+          void window.markdownEditor.setWindowDirty(nextDirty);
+        }
+        onDocumentChange(markdown, stats);
         pendingVisualDocumentSyncRef.current = null;
       }, VISUAL_DOCUMENT_SYNC_TIMEOUT_MS);
 
@@ -3871,10 +3982,17 @@ export default function EditorShell({
       if (window.markdownEditor.getBenchmarkEnabled?.()) {
         window.markdownEditor.reportBenchmarkMetric('visual-editor-ready', Date.now());
       }
-      // A dialog can steal focus; put the caret back after content is ready.
-      // startupCaretPlaced effect also runs when loading flips false.
+      // A dialog can steal focus on desktop; put the caret back after content is ready.
+      // On Android / touch devices, avoid auto-focusing so opening a document does not pop up the IME.
       requestAnimationFrame(() => {
-        if (!isActiveLoad() || sourceModeRef.current || !editor.isEditable) {
+        if (
+          !isActiveLoad() ||
+          sourceModeRef.current ||
+          !editor.isEditable ||
+          isAndroidRuntime() ||
+          isTouchDevice() ||
+          isMobileLayoutRef.current
+        ) {
           return;
         }
         if (!editor.view.hasFocus()) {
@@ -4862,6 +4980,10 @@ export default function EditorShell({
   );
 
   const closeSearchPanel = useCallback(() => {
+    const active = window.document.activeElement;
+    if (active instanceof HTMLElement && active.closest('.search-panel')) {
+      active.blur();
+    }
     setSearchOpen(false);
     searchAutoRevealSignatureRef.current = '';
   }, []);
@@ -4994,9 +5116,10 @@ export default function EditorShell({
       onReplaceCurrent={handleReplaceCurrent}
       onReplacementChange={(event) => setSearchReplacement(event.target.value)}
       onToggleReplace={() => {
-        setSearchReplaceVisible((current) => !current);
+        const nextVisible = !searchReplaceVisible;
+        setSearchReplaceVisible(nextVisible);
         requestAnimationFrame(() => {
-          if (searchReplaceVisible) {
+          if (!nextVisible) {
             searchInputRef.current?.focus();
             return;
           }
@@ -5419,22 +5542,32 @@ export default function EditorShell({
     );
   }, [toggleSourceModePreservingViewport]);
 
-  const jumpSourceToOffset = useCallback((start: number, end = start) => {
+  const jumpSourceToOffset = useCallback((start: number, end = start, options?: { focus?: boolean }) => {
     const input = sourceTextareaRef.current;
     const markdown = sourceDraftRef.current;
     const safeStart = Math.max(0, Math.min(start, markdown.length));
     const safeEnd = Math.max(safeStart, Math.min(end, markdown.length));
     sourceSelectionRef.current = { start: safeStart, end: safeEnd };
 
+    let lineIndex = 0;
+    for (let index = 0; index < safeStart; index += 1) {
+      if (markdown.charCodeAt(index) === 10) {
+        lineIndex += 1;
+      }
+    }
+
     requestAnimationFrame(() => {
       if (!input) {
         return;
       }
-      input.focus();
+      const shouldFocus = options?.focus !== false;
+      if (shouldFocus) {
+        input.focus();
+      }
       input.setSelectionRange(safeStart, safeEnd);
-      const ratio = markdown.length > 0 ? safeStart / markdown.length : 0;
+      const targetTop = Math.max(0, 28 + lineIndex * 23.8 - input.clientHeight * 0.25);
       const maxScroll = Math.max(input.scrollHeight - input.clientHeight, 0);
-      input.scrollTop = Math.max(0, maxScroll * ratio - input.clientHeight * 0.25);
+      input.scrollTop = Math.min(maxScroll, targetTop);
     });
   }, []);
 
@@ -5915,8 +6048,15 @@ export default function EditorShell({
 
   const handleFrameMouseDown = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
+      const touchEnvironment = isMobileLayout || isTouchDevice();
       if (sourceMode) {
         if (event.target === event.currentTarget) {
+          if (touchEnvironment) {
+            const target = sourceTextareaRef.current;
+            if (target && target.selectionStart !== target.selectionEnd) {
+              return;
+            }
+          }
           event.preventDefault();
           sourceTextareaRef.current?.focus();
           const target = sourceTextareaRef.current;
@@ -5935,6 +6075,17 @@ export default function EditorShell({
         event.target === editorHostRef.current ||
         event.target === editorSurface
       ) {
+        // On touch devices, never hijack mousedown while a text range is selected
+        // so dragging Android selection handles or dismissing selection stays natural.
+        if (touchEnvironment) {
+          const domSelection = window.getSelection();
+          if (
+            (domSelection && !domSelection.isCollapsed) ||
+            (editor && !editor.state.selection.empty)
+          ) {
+            return;
+          }
+        }
         event.preventDefault();
         if (editor) {
           const coords = posAtCoords(editor, event.clientX, event.clientY);
@@ -5956,7 +6107,7 @@ export default function EditorShell({
         }
       }
     },
-    [editor, sourceMode],
+    [editor, isMobileLayout, sourceMode],
   );
 
   const handleSourceChange = useCallback(
@@ -6040,6 +6191,11 @@ export default function EditorShell({
 
   const handleSourceContextMenu = useCallback(
     (event: React.MouseEvent<HTMLTextAreaElement>) => {
+      // On mobile/touch devices, allow native long-press text selection,
+      // draggable selection handles, and native Cut/Copy/Paste ActionMode.
+      if (isMobileLayout || isTouchDevice()) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       const textarea = event.currentTarget;
@@ -6055,11 +6211,14 @@ export default function EditorShell({
         }),
       });
     },
-    [handleGoToLine, openSearchPanel, toggleSourceModeWithTransition],
+    [handleGoToLine, isMobileLayout, openSearchPanel, toggleSourceModeWithTransition],
   );
 
   const handleVisualContextMenu = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
+      if (isMobileLayout || isTouchDevice()) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea:not(.source-editor__input), select, .search-panel, .toolbar, .sidebar')) {
         return;
@@ -6084,7 +6243,7 @@ export default function EditorShell({
         }),
       });
     },
-    [editor, handleInsertImage, openSearchPanel, toggleSourceModeWithTransition],
+    [editor, handleInsertImage, isMobileLayout, openSearchPanel, toggleSourceModeWithTransition],
   );
 
   const handleToggleSidebar = useCallback(() => {
@@ -6118,7 +6277,12 @@ export default function EditorShell({
         while (lineEnd < markdown.length && markdown[lineEnd] !== '\n' && markdown[lineEnd] !== '\r') {
           lineEnd += 1;
         }
-        jumpSourceToOffset(lineStart, lineEnd);
+        const keyboardWasOpen =
+          window.document.documentElement.dataset.keyboardOpen === 'true';
+        const shouldFocusOnJump =
+          !(isMobileLayoutRef.current || isAndroidRuntime() || isTouchDevice()) ||
+          keyboardWasOpen;
+        jumpSourceToOffset(lineStart, lineEnd, { focus: shouldFocusOnJump });
         return;
       }
 
@@ -6128,13 +6292,20 @@ export default function EditorShell({
       }
 
       const pos = item.start;
+      const keyboardWasOpen =
+        window.document.documentElement.dataset.keyboardOpen === 'true';
+      const shouldFocusOnJump =
+        !(isMobileLayoutRef.current || isAndroidRuntime() || isTouchDevice()) ||
+        keyboardWasOpen;
       void (async () => {
         try {
           await hydrateAndWaitForPosition(editor, pos);
           const selection = TextSelection.create(editor.state.doc, pos + 1);
           editor.view.dispatch(editor.state.tr.setSelection(selection));
           await scrollPosIntoViewAfterHydration(editor, pos + 1);
-          editor.view.focus();
+          if (shouldFocusOnJump) {
+            editor.view.focus();
+          }
         } catch {
           // ignore invalid positions
         }
@@ -6209,6 +6380,16 @@ export default function EditorShell({
       if (event.defaultPrevented) {
         return;
       }
+      if (appDialogRef.current) {
+        event.preventDefault();
+        resolveAppDialog(appDialogRef.current.cancelValue ?? 'cancel');
+        return;
+      }
+      if (imageActionMenu) {
+        event.preventDefault();
+        closeImageActionMenu();
+        return;
+      }
       if (contextMenu) {
         event.preventDefault();
         closeContextMenu();
@@ -6227,11 +6408,84 @@ export default function EditorShell({
       if (isMobileLayout && sidebarVisible) {
         event.preventDefault();
         setSidebarVisible(false);
+        return;
       }
+
+      if (!isAndroidRuntime()) {
+        return;
+      }
+
+      event.preventDefault();
+
+      const hasUnsavedChanges = liveDirtyRef.current || document.dirty;
+      if (!hasUnsavedChanges) {
+        window.dispatchEvent(new CustomEvent('marivell:clear-recovery-draft'));
+        void exitAndroidApp();
+        return;
+      }
+
+      if (closePromptHandlingRef.current) {
+        return;
+      }
+
+      closePromptHandlingRef.current = true;
+      openAppDialog({
+        title: translate('unsavedChanges'),
+        message: translate('unsavedMessage'),
+        detail: translate('unsavedExitDetail'),
+        buttons: [
+          { value: 'save', label: translate('saveAndExit'), variant: 'primary' },
+          { value: 'discard', label: translate('discard'), variant: 'danger' },
+          { value: 'cancel', label: translate('cancel') },
+        ],
+        cancelValue: 'cancel',
+        onResolve: (action) => {
+          void (async () => {
+            try {
+              if (action === 'cancel') {
+                return;
+              }
+              if (action === 'discard') {
+                window.dispatchEvent(new CustomEvent('marivell:clear-recovery-draft'));
+                await exitAndroidApp();
+                return;
+              }
+
+              const visualState = sourceModeRef.current ? null : flushVisualSync();
+              const saved = await onSaveDocument(
+                sourceModeRef.current ? sourceDraftRef.current : visualState?.markdown,
+                sourceModeRef.current
+                  ? computeSourceStats(sourceDraftRef.current)
+                  : visualState?.stats,
+              );
+              if (saved) {
+                window.dispatchEvent(new CustomEvent('marivell:clear-recovery-draft'));
+                await exitAndroidApp();
+              }
+            } finally {
+              closePromptHandlingRef.current = false;
+            }
+          })();
+        },
+      });
     };
     window.addEventListener('marivell:android-back', onAndroidBack);
     return () => window.removeEventListener('marivell:android-back', onAndroidBack);
-  }, [closeContextMenu, closeSearchPanel, contextMenu, gotoLineOpen, isMobileLayout, searchOpen, sidebarVisible]);
+  }, [
+    closeContextMenu,
+    closeImageActionMenu,
+    closeSearchPanel,
+    contextMenu,
+    document.dirty,
+    gotoLineOpen,
+    imageActionMenu,
+    isMobileLayout,
+    onSaveDocument,
+    openAppDialog,
+    resolveAppDialog,
+    searchOpen,
+    sidebarVisible,
+  ]);
 
   return (
     <div className="app-shell" data-theme={resolvedTheme} data-color-scheme={themePalette}>
@@ -6240,6 +6494,9 @@ export default function EditorShell({
           editor={editor}
           documentTitle={document.title}
           dirty={liveDirty}
+          stats={liveStats}
+          lastSavedAt={document.lastSavedAt}
+          sourceCursor={sourceMode ? sourceCursor : null}
           theme={theme}
           themePalette={themePalette}
           glassEffect={glassEffect}
@@ -6247,12 +6504,14 @@ export default function EditorShell({
           sidebarVisible={sidebarVisible}
           searchVisible={searchOpen}
           onToggleSidebar={handleToggleSidebar}
+          onNewDocument={onCreateDocument}
           onSave={handleToolbarSave}
           onSaveAs={handleToolbarSaveAs}
           onOpen={onOpenDocument}
           onOpenFolder={onOpenFolder}
           onOpenSearch={openSearchPanel}
           onCloseSearch={closeSearchPanel}
+          onGoToLine={handleGoToLine}
           onToggleSourceMode={handleToggleSourceMode}
           onInsertImage={handleInsertImage}
           onExportPdf={handleExportPdf}
@@ -6305,6 +6564,7 @@ export default function EditorShell({
           currentFilePath={document.path}
           folderEntries={folder?.entries ?? []}
           folderPath={folder?.path ?? null}
+          onCloseMobileDrawer={isMobileLayout ? () => setSidebarVisible(false) : undefined}
           onNavigateOutline={(item) => {
             handleNavigateOutline(item);
             if (isMobileLayout) {

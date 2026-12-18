@@ -21,22 +21,28 @@ import {
   type GlassEffect,
   type ThemePalette,
 } from '../theme';
+import { useMountedEnter } from '../utils/use-mounted-enter';
 
 export interface MobileToolbarProps {
   editor: Editor | null;
   documentTitle: string;
   dirty: boolean;
+  stats?: { words: number; characters: number; lines: number };
+  lastSavedAt?: number | null;
+  sourceCursor?: { line: number; column: number } | null;
   theme: ThemeMode;
   sourceMode: boolean;
   sidebarVisible: boolean;
   searchVisible: boolean;
   onToggleSidebar: () => void;
+  onNewDocument?: () => void;
   onSave: () => void;
   onSaveAs: () => void;
   onOpen: () => void;
   onOpenFolder: () => void;
   onOpenSearch: (showReplace?: boolean) => void;
   onCloseSearch: () => void;
+  onGoToLine?: () => void;
   onToggleSourceMode: () => void;
   onInsertImage: () => void;
   onExportPdf: () => void;
@@ -55,7 +61,8 @@ type ToolbarPressEvent =
   | ReactPointerEvent<HTMLButtonElement>;
 
 interface MobileActionButtonProps {
-  icon: IconName;
+  icon?: IconName;
+  badgeText?: string;
   label: string;
   onClick: () => void;
   active?: boolean;
@@ -102,7 +109,8 @@ const SOURCE_MARKDOWN_INSERTS: MobileSourceInsert[] = [
   { prefix: '# ', labelKey: 'heading1', icon: 'heading1' },
   { prefix: '## ', labelKey: 'heading2', icon: 'heading2' },
   { prefix: '`', suffix: '`', labelKey: 'code', icon: 'code' },
-  { prefix: '$', suffix: '$', labelKey: 'math', icon: 'math' },
+  { prefix: '$', suffix: '$', labelKey: 'inlineMath', icon: 'math' },
+  { prefix: '\n$$\n', suffix: '\n$$\n', labelKey: 'blockMath', icon: 'math' },
   { prefix: '> ', labelKey: 'quote', icon: 'quote' },
   { prefix: '- ', labelKey: 'bullet', icon: 'bullet' },
   { prefix: '1. ', labelKey: 'ordered', icon: 'ordered' },
@@ -220,6 +228,7 @@ function useEditorRevision(editor: Editor | null): number {
 
 function MobileActionButton({
   icon,
+  badgeText,
   label,
   onClick,
   active,
@@ -233,10 +242,17 @@ function MobileActionButton({
       disabled={disabled}
       onClick={onClick}
       onMouseDown={preventEditorBlur}
+      onPointerDown={preventEditorBlur}
       title={label}
       type="button"
     >
-      <Icon name={icon} />
+      {badgeText ? (
+        <span className="mobile-toolbar-button__badge" aria-hidden="true">
+          {badgeText}
+        </span>
+      ) : icon ? (
+        <Icon name={icon} />
+      ) : null}
     </button>
   );
 }
@@ -254,6 +270,7 @@ function MobileHistoryButton({
       disabled={disabled}
       onClick={onClick}
       onMouseDown={preventEditorBlur}
+      onPointerDown={preventEditorBlur}
       title={label}
       type="button"
     >
@@ -463,17 +480,22 @@ function MobileToolbar({
   editor,
   documentTitle,
   dirty,
+  stats,
+  lastSavedAt,
+  sourceCursor,
   theme,
   sourceMode,
   sidebarVisible,
   searchVisible,
   onToggleSidebar,
+  onNewDocument,
   onSave,
   onSaveAs,
   onOpen,
   onOpenFolder,
   onOpenSearch,
   onCloseSearch,
+  onGoToLine,
   onToggleSourceMode,
   onInsertImage,
   onExportPdf,
@@ -491,6 +513,10 @@ function MobileToolbar({
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkClosing, setLinkClosing] = useState(false);
   const [linkDraft, setLinkDraft] = useState('https://');
+  const [linkActionHref, setLinkActionHref] = useState<string | null>(null);
+  const [linkActionClosing, setLinkActionClosing] = useState(false);
+  const [tableOpen, setTableOpen] = useState(false);
+  const [tableClosing, setTableClosing] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(
     () => document.documentElement.dataset.keyboardOpen === 'true',
   );
@@ -498,6 +524,8 @@ function MobileToolbar({
   const linkInputRef = useRef<HTMLInputElement | null>(null);
   const moreCloseTimerRef = useRef<number | null>(null);
   const linkCloseTimerRef = useRef<number | null>(null);
+  const linkActionCloseTimerRef = useRef<number | null>(null);
+  const tableCloseTimerRef = useRef<number | null>(null);
   const savePulseTimerRef = useRef<number | null>(null);
 
   const labels = {
@@ -587,8 +615,110 @@ function MobileToolbar({
     }, MOBILE_SHEET_EXIT_MS);
   }, [linkOpen]);
 
+  const openLinkAction = useCallback((href: string) => {
+    if (linkActionCloseTimerRef.current !== null) {
+      window.clearTimeout(linkActionCloseTimerRef.current);
+      linkActionCloseTimerRef.current = null;
+    }
+    setLinkActionClosing(false);
+    setLinkActionHref(href);
+  }, []);
+
+  const closeLinkAction = useCallback(() => {
+    if (!linkActionHref) {
+      return;
+    }
+    setLinkActionHref(null);
+    setLinkActionClosing(true);
+    if (linkActionCloseTimerRef.current !== null) {
+      window.clearTimeout(linkActionCloseTimerRef.current);
+    }
+    linkActionCloseTimerRef.current = window.setTimeout(() => {
+      setLinkActionClosing(false);
+      linkActionCloseTimerRef.current = null;
+    }, MOBILE_SHEET_EXIT_MS);
+  }, [linkActionHref]);
+
+  const openTableSheet = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    if (tableCloseTimerRef.current !== null) {
+      window.clearTimeout(tableCloseTimerRef.current);
+      tableCloseTimerRef.current = null;
+    }
+    setTableClosing(false);
+    setTableOpen(true);
+  }, []);
+
+  const closeTableSheet = useCallback(() => {
+    if (!tableOpen) {
+      return;
+    }
+    setTableOpen(false);
+    setTableClosing(true);
+    if (tableCloseTimerRef.current !== null) {
+      window.clearTimeout(tableCloseTimerRef.current);
+    }
+    tableCloseTimerRef.current = window.setTimeout(() => {
+      setTableClosing(false);
+      tableCloseTimerRef.current = null;
+    }, MOBILE_SHEET_EXIT_MS);
+  }, [tableOpen]);
+
   const moreDrag = useSheetDrag(moreOpen, closeMore);
   const linkDrag = useSheetDrag(linkOpen, closeLink);
+  const linkActionDrag = useSheetDrag(Boolean(linkActionHref), closeLinkAction);
+  const tableDrag = useSheetDrag(tableOpen, closeTableSheet);
+  const moreEntered = useMountedEnter(moreOpen);
+  const linkEntered = useMountedEnter(linkOpen);
+  const linkActionEntered = useMountedEnter(Boolean(linkActionHref));
+  const tableEntered = useMountedEnter(tableOpen);
+
+  // On Android WebView, dismissing the keyboard or dragging native selection
+  // handles while the editor is blurred updates window.getSelection() without
+  // ProseMirror's DOMObserver syncing editor.state.selection. Reconcile the
+  // live DOM range back into ProseMirror before running a formatting command,
+  // and keep the keyboard closed whenever a non-empty selection exists.
+  const visualChain = (requireFocus = false) => {
+    if (!editor) {
+      return null;
+    }
+
+    let hasSelection = !editor.state.selection.empty;
+    let syncedRange: { from: number; to: number } | null = null;
+    const domSelection = window.getSelection();
+    if (domSelection && domSelection.rangeCount > 0 && !domSelection.isCollapsed) {
+      const range = domSelection.getRangeAt(0);
+      const editorDom = editor.view.dom;
+      if (
+        editorDom.contains(range.startContainer) &&
+        editorDom.contains(range.endContainer)
+      ) {
+        try {
+          const from = editor.view.posAtDOM(range.startContainer, range.startOffset);
+          const to = editor.view.posAtDOM(range.endContainer, range.endOffset);
+          const start = Math.min(from, to);
+          const end = Math.max(from, to);
+          if (end > start) {
+            hasSelection = true;
+            if (
+              editor.state.selection.from !== start ||
+              editor.state.selection.to !== end
+            ) {
+              syncedRange = { from: start, to: end };
+            }
+          }
+        } catch {
+          // Ignore invalid DOM range mappings.
+        }
+      }
+    }
+
+    const preserveClosedKeyboard = !requireFocus && !keyboardOpen && hasSelection;
+    const chain = preserveClosedKeyboard ? editor.chain() : editor.chain().focus();
+    return syncedRange ? chain.setTextSelection(syncedRange) : chain;
+  };
 
   useEffect(() => {
     const syncKeyboardState = () => {
@@ -614,6 +744,12 @@ function MobileToolbar({
       if (linkCloseTimerRef.current !== null) {
         window.clearTimeout(linkCloseTimerRef.current);
       }
+      if (linkActionCloseTimerRef.current !== null) {
+        window.clearTimeout(linkActionCloseTimerRef.current);
+      }
+      if (tableCloseTimerRef.current !== null) {
+        window.clearTimeout(tableCloseTimerRef.current);
+      }
       if (savePulseTimerRef.current !== null) {
         window.clearTimeout(savePulseTimerRef.current);
       }
@@ -621,7 +757,22 @@ function MobileToolbar({
   }, []);
 
   useEffect(() => {
-    if (!moreOpen && !linkOpen) {
+    const handleMobileLinkTap = (event: Event) => {
+      const detail = (event as CustomEvent<{ href?: string }>).detail;
+      const href = detail?.href?.trim();
+      if (!href) {
+        return;
+      }
+      openLinkAction(href);
+    };
+    window.addEventListener('marivell:mobile-link-tap', handleMobileLinkTap);
+    return () => {
+      window.removeEventListener('marivell:mobile-link-tap', handleMobileLinkTap);
+    };
+  }, [openLinkAction]);
+
+  useEffect(() => {
+    if (!moreOpen && !linkOpen && !linkActionHref && !tableOpen) {
       return;
     }
 
@@ -631,12 +782,14 @@ function MobileToolbar({
       }
 
       closeLink();
+      closeLinkAction();
+      closeTableSheet();
       closeMore();
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [closeLink, closeMore, linkOpen, moreOpen]);
+  }, [closeLink, closeLinkAction, closeMore, closeTableSheet, linkActionHref, linkOpen, moreOpen, tableOpen]);
 
   useEffect(() => {
     const handleAndroidBack = (event: Event) => {
@@ -646,18 +799,30 @@ function MobileToolbar({
         return;
       }
 
+      if (linkActionHref) {
+        event.preventDefault();
+        closeLinkAction();
+        return;
+      }
+
+      if (tableOpen) {
+        event.preventDefault();
+        closeTableSheet();
+        return;
+      }
+
       if (moreOpen) {
         event.preventDefault();
         closeMore();
       }
     };
 
-    // Capture the Android back event before the host app can minimize.
+    // Capture the Android back event before EditorShell's bubble-phase exit handler.
     window.addEventListener('marivell:android-back', handleAndroidBack, true);
     return () => {
       window.removeEventListener('marivell:android-back', handleAndroidBack, true);
     };
-  }, [closeLink, closeMore, linkOpen, moreOpen]);
+  }, [closeLink, closeLinkAction, closeMore, closeTableSheet, linkActionHref, linkOpen, moreOpen, tableOpen]);
 
   useEffect(() => {
     if (!linkOpen) {
@@ -717,15 +882,13 @@ function MobileToolbar({
     }
 
     if (editor.state.selection.empty) {
-      editor.chain().focus().toggleCodeBlock().run();
+      visualChain()?.toggleCodeBlock().run();
       return;
     }
 
     const selectedText = getSelectedPlainText(editor);
-    editor
-      .chain()
-      .focus()
-      .command(({ dispatch, state, tr }) => {
+    visualChain()
+      ?.command(({ state, tr }) => {
         const codeBlockNode = state.schema.nodes.codeBlock?.create(
           { language: null },
           selectedText ? [state.schema.text(selectedText)] : undefined,
@@ -749,12 +912,12 @@ function MobileToolbar({
     }
 
     if (editor.isActive('code')) {
-      editor.chain().focus().toggleCode().run();
+      visualChain()?.toggleCode().run();
       return;
     }
 
     if (editor.isActive('codeBlock')) {
-      editor.chain().focus().toggleCodeBlock().run();
+      visualChain()?.toggleCodeBlock().run();
       return;
     }
 
@@ -763,7 +926,7 @@ function MobileToolbar({
       return;
     }
 
-    editor.chain().focus().toggleCode().run();
+    visualChain()?.toggleCode().run();
   };
 
   const insertFootnote = () => {
@@ -779,10 +942,8 @@ function MobileToolbar({
           editor.state.selection.content().content.toJSON() as JSONContent[],
         );
 
-    editor
-      .chain()
-      .focus()
-      .command(({ dispatch, state, tr }) => {
+    visualChain()
+      ?.command(({ state, tr }) => {
         const referenceNode = state.schema.nodes.footnoteReference?.create({ label });
         const definitionNode = state.schema.nodes.footnoteDefinition?.create(
           { label },
@@ -844,10 +1005,8 @@ function MobileToolbar({
     }
 
     if (editor.state.selection.empty) {
-      editor
-        .chain()
-        .focus()
-        .insertContent({
+      visualChain(true)
+        ?.insertContent({
           type: 'text',
           text: translate('linkText'),
           marks: [
@@ -859,7 +1018,7 @@ function MobileToolbar({
         })
         .run();
     } else {
-      editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
+      visualChain()?.extendMarkRange('link').setLink({ href }).run();
     }
 
     closeLink();
@@ -870,7 +1029,7 @@ function MobileToolbar({
       return;
     }
 
-    editor.chain().focus().extendMarkRange('link').unsetLink().run();
+    visualChain()?.extendMarkRange('link').unsetLink().run();
     closeLink();
   };
 
@@ -899,14 +1058,20 @@ function MobileToolbar({
     const selected = value.slice(start, end);
     const insertion = `${prefix}${selected}${suffix}`;
     const expectedValue = `${value.slice(0, start)}${insertion}${value.slice(end)}`;
+    const preserveClosedKeyboard =
+      !keyboardOpen &&
+      selected.length > 0 &&
+      document.activeElement !== sourceTextarea;
 
-    sourceTextarea.focus();
-    sourceTextarea.setSelectionRange(start, end);
-
-    const insertedViaExecCommand =
-      typeof document.execCommand === 'function' &&
-      document.execCommand('insertText', false, insertion) &&
-      sourceTextarea.value === expectedValue;
+    let insertedViaExecCommand = false;
+    if (!preserveClosedKeyboard) {
+      sourceTextarea.focus();
+      sourceTextarea.setSelectionRange(start, end);
+      insertedViaExecCommand =
+        typeof document.execCommand === 'function' &&
+        document.execCommand('insertText', false, insertion) &&
+        sourceTextarea.value === expectedValue;
+    }
 
     if (!insertedViaExecCommand) {
       const valueSetter = Object.getOwnPropertyDescriptor(
@@ -926,6 +1091,13 @@ function MobileToolbar({
     }
   };
 
+  const readMinutes = Math.max(1, Math.ceil((stats?.words ?? 0) / 300));
+  const saveStatusText = dirty
+    ? translate('unsaved')
+    : lastSavedAt
+      ? translate('saved')
+      : translate('notSaved');
+
   const moreSheet = moreOpen || moreClosing
     ? createPortal(
         <>
@@ -933,6 +1105,7 @@ function MobileToolbar({
             ref={moreDrag.backdropRef}
             className={clsx(
               'mobile-sheet-backdrop',
+              !moreEntered && moreOpen && 'is-entering',
               moreClosing && 'is-closing',
               moreDrag.dragging && 'is-dragging',
             )}
@@ -950,6 +1123,7 @@ function MobileToolbar({
             ref={moreDrag.sheetRef}
             className={clsx(
               'mobile-more-sheet',
+              !moreEntered && moreOpen && 'is-entering',
               moreClosing && 'is-closing',
               moreDrag.dragging && 'is-dragging',
             )}
@@ -963,9 +1137,50 @@ function MobileToolbar({
             <div className="mobile-more-sheet__handle" aria-hidden="true" />
             <div className="mobile-more-sheet__header">
               <span className="mobile-more-sheet__title">{title}</span>
+              <span
+                className={clsx(
+                  'mobile-more-sheet__status',
+                  dirty && 'is-dirty',
+                )}
+              >
+                {saveStatusText}
+              </span>
             </div>
 
+            {stats ? (
+              <div className="mobile-stats-strip" aria-label={translate('document')}>
+                <span>{stats.lines} {translate('lines')}</span>
+                <span>·</span>
+                <span>{stats.words} {translate('words')}</span>
+                <span>·</span>
+                <span>{stats.characters} {translate('characters')}</span>
+                <span>·</span>
+                <span>{translate('aboutMinutes', { count: readMinutes })}</span>
+                {sourceCursor ? (
+                  <>
+                    <span>·</span>
+                    <span>
+                      {translate('lineColumn', {
+                        line: sourceCursor.line,
+                        column: sourceCursor.column,
+                      })}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="mobile-more-sheet__actions">
+              {onNewDocument ? (
+                <button
+                  className="mobile-sheet-row"
+                  onClick={() => runSheetAction(onNewDocument)}
+                  type="button"
+                >
+                  <Icon name="newWindow" />
+                  <span>{translate('newDocument')}</span>
+                </button>
+              ) : null}
               <button
                 className="mobile-sheet-row"
                 onClick={() => runSheetAction(onOpen)}
@@ -998,6 +1213,16 @@ function MobileToolbar({
                 <Icon name="search" />
                 <span>{labels.findReplace}</span>
               </button>
+              {sourceMode && onGoToLine ? (
+                <button
+                  className="mobile-sheet-row"
+                  onClick={() => runSheetAction(onGoToLine)}
+                  type="button"
+                >
+                  <Icon name="source" />
+                  <span>{translate('goToLine')}</span>
+                </button>
+              ) : null}
               <button
                 className="mobile-sheet-row"
                 onClick={() => runSheetAction(onExportPdf)}
@@ -1013,16 +1238,6 @@ function MobileToolbar({
               >
                 <Icon name="image" />
                 <span>{labels.exportImage}</span>
-              </button>
-              <button
-                aria-label={`${labels.theme}: ${themeLabel}`}
-                className="mobile-sheet-row mobile-sheet-row--theme"
-                onClick={cycleTheme}
-                type="button"
-              >
-                <Icon name="appearance" />
-                <span>{labels.theme}</span>
-                <span className="mobile-sheet-row__value">{themeLabel}</span>
               </button>
               <button
                 className="mobile-sheet-row"
@@ -1071,8 +1286,11 @@ function MobileToolbar({
                 className="mobile-palette-strip"
                 role="group"
               >
-                {THEME_PALETTE_OPTIONS.map((option) => (
+                {THEME_PALETTE_OPTIONS.map((option) => {
+                  const chipLabel = appLanguage === 'en' ? option.labelEn : option.label;
+                  return (
                   <button
+                    aria-label={`${paletteSectionLabel}: ${chipLabel}`}
                     aria-pressed={option.id === themePalette}
                     className={clsx(
                       'mobile-palette-chip',
@@ -1087,9 +1305,10 @@ function MobileToolbar({
                       className="mobile-palette-chip__swatch"
                       style={{ background: option.swatch }}
                     />
-                    <span>{appLanguage === 'en' ? option.labelEn : option.label}</span>
+                    <span>{chipLabel}</span>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </section>
@@ -1105,6 +1324,7 @@ function MobileToolbar({
             ref={linkDrag.backdropRef}
             className={clsx(
               'mobile-sheet-backdrop',
+              !linkEntered && linkOpen && 'is-entering',
               linkClosing && 'is-closing',
               linkDrag.dragging && 'is-dragging',
             )}
@@ -1122,6 +1342,7 @@ function MobileToolbar({
             ref={linkDrag.sheetRef}
             className={clsx(
               'mobile-link-sheet',
+              !linkEntered && linkOpen && 'is-entering',
               linkClosing && 'is-closing',
               linkDrag.dragging && 'is-dragging',
             )}
@@ -1160,6 +1381,19 @@ function MobileToolbar({
               >
                 {translate('linkRemove')}
               </button>
+              {linkDraft.trim() && linkDraft.trim() !== 'https://' ? (
+                <button
+                  className="mobile-sheet-button"
+                  onClick={() => {
+                    const href = linkDraft.trim();
+                    closeLink();
+                    void window.markdownEditor.openExternal(href);
+                  }}
+                  type="button"
+                >
+                  {translate('linkOpen')}
+                </button>
+              ) : null}
               <button
                 className="mobile-sheet-button is-primary"
                 disabled={!editor || !linkDraft.trim()}
@@ -1175,8 +1409,227 @@ function MobileToolbar({
       )
     : null;
 
+  const linkActionSheet = linkActionHref || linkActionClosing
+    ? createPortal(
+        <>
+          <div
+            ref={linkActionDrag.backdropRef}
+            className={clsx(
+              'mobile-sheet-backdrop',
+              !linkActionEntered && Boolean(linkActionHref) && 'is-entering',
+              linkActionClosing && 'is-closing',
+              linkActionDrag.dragging && 'is-dragging',
+            )}
+            onClick={closeLinkAction}
+            role="presentation"
+            style={
+              linkActionDrag.backdropOpacity !== undefined
+                ? { opacity: linkActionDrag.backdropOpacity }
+                : undefined
+            }
+          />
+          <section
+            aria-label={labels.link}
+            aria-modal="true"
+            ref={linkActionDrag.sheetRef}
+            className={clsx(
+              'mobile-more-sheet',
+              'mobile-link-action-sheet',
+              !linkActionEntered && Boolean(linkActionHref) && 'is-entering',
+              linkActionClosing && 'is-closing',
+              linkActionDrag.dragging && 'is-dragging',
+            )}
+            role="dialog"
+            style={
+              linkActionDrag.dragging || linkActionDrag.dragY > 0
+                ? { transform: `translateY(${linkActionDrag.dragY}px)` }
+                : undefined
+            }
+          >
+            <div className="mobile-more-sheet__handle" aria-hidden="true" />
+            <div className="mobile-more-sheet__header">
+              <span className="mobile-more-sheet__title">{labels.link}</span>
+            </div>
+            {linkActionHref ? (
+              <div className="mobile-link-action-sheet__url">{linkActionHref}</div>
+            ) : null}
+            <div className="mobile-more-sheet__actions">
+              <button
+                className="mobile-sheet-row"
+                onClick={() => {
+                  const href = linkActionHref;
+                  closeLinkAction();
+                  if (href) {
+                    void window.markdownEditor.openExternal(href);
+                  }
+                }}
+                type="button"
+              >
+                <Icon name="link" />
+                <span>{translate('linkOpen')}</span>
+              </button>
+              <button
+                className="mobile-sheet-row"
+                onClick={() => {
+                  const href = linkActionHref ?? '';
+                  closeLinkAction();
+                  setLinkDraft(href || 'https://');
+                  setLinkClosing(false);
+                  setLinkOpen(true);
+                }}
+                type="button"
+              >
+                <Icon name="source" />
+                <span>{translate('linkEdit')}</span>
+              </button>
+              <button
+                className="mobile-sheet-row"
+                onClick={() => {
+                  const href = linkActionHref;
+                  closeLinkAction();
+                  if (href) {
+                    void navigator.clipboard
+                      ?.writeText(href)
+                      .catch(() => window.markdownEditor?.writeClipboard?.({ text: href }))
+                      .catch(() => undefined);
+                  }
+                }}
+                type="button"
+              >
+                <Icon name="copy" />
+                <span>{translate('linkCopy')}</span>
+              </button>
+              <button
+                className="mobile-sheet-row is-danger"
+                onClick={() => {
+                  closeLinkAction();
+                  visualChain()?.extendMarkRange('link').unsetLink().run();
+                }}
+                type="button"
+              >
+                <Icon name="cut" />
+                <span>{translate('linkRemove')}</span>
+              </button>
+            </div>
+          </section>
+        </>,
+        document.body,
+      )
+    : null;
+
+  const runTableAction = (action: () => void) => {
+    closeTableSheet();
+    action();
+  };
+
+  const tableSheet = tableOpen || tableClosing
+    ? createPortal(
+        <>
+          <div
+            ref={tableDrag.backdropRef}
+            className={clsx(
+              'mobile-sheet-backdrop',
+              !tableEntered && tableOpen && 'is-entering',
+              tableClosing && 'is-closing',
+              tableDrag.dragging && 'is-dragging',
+            )}
+            onClick={closeTableSheet}
+            role="presentation"
+            style={
+              tableDrag.backdropOpacity !== undefined
+                ? { opacity: tableDrag.backdropOpacity }
+                : undefined
+            }
+          />
+          <section
+            aria-label={translate('tableEditing')}
+            aria-modal="true"
+            ref={tableDrag.sheetRef}
+            className={clsx(
+              'mobile-more-sheet',
+              'mobile-table-sheet',
+              !tableEntered && tableOpen && 'is-entering',
+              tableClosing && 'is-closing',
+              tableDrag.dragging && 'is-dragging',
+            )}
+            role="dialog"
+            style={
+              tableDrag.dragging || tableDrag.dragY > 0
+                ? { transform: `translateY(${tableDrag.dragY}px)` }
+                : undefined
+            }
+          >
+            <div className="mobile-more-sheet__handle" aria-hidden="true" />
+            <div className="mobile-more-sheet__header">
+              <span className="mobile-more-sheet__title">{translate('tableEditing')}</span>
+            </div>
+            <div className="mobile-more-sheet__actions">
+              <button
+                className="mobile-sheet-row"
+                onClick={() => runTableAction(() => editor?.chain().focus().addRowBefore().run())}
+                type="button"
+              >
+                <Icon name="rowAddBefore" />
+                <span>{translate('insertRowAbove')}</span>
+              </button>
+              <button
+                className="mobile-sheet-row"
+                onClick={() => runTableAction(() => editor?.chain().focus().addRowAfter().run())}
+                type="button"
+              >
+                <Icon name="rowAddAfter" />
+                <span>{translate('insertRowBelow')}</span>
+              </button>
+              <button
+                className="mobile-sheet-row"
+                onClick={() => runTableAction(() => editor?.chain().focus().deleteRow().run())}
+                type="button"
+              >
+                <Icon name="rowDelete" />
+                <span>{translate('deleteRow')}</span>
+              </button>
+              <button
+                className="mobile-sheet-row"
+                onClick={() => runTableAction(() => editor?.chain().focus().addColumnBefore().run())}
+                type="button"
+              >
+                <Icon name="columnAddBefore" />
+                <span>{translate('insertColumnLeft')}</span>
+              </button>
+              <button
+                className="mobile-sheet-row"
+                onClick={() => runTableAction(() => editor?.chain().focus().addColumnAfter().run())}
+                type="button"
+              >
+                <Icon name="columnAddAfter" />
+                <span>{translate('insertColumnRight')}</span>
+              </button>
+              <button
+                className="mobile-sheet-row"
+                onClick={() => runTableAction(() => editor?.chain().focus().deleteColumn().run())}
+                type="button"
+              >
+                <Icon name="columnDelete" />
+                <span>{translate('deleteColumn')}</span>
+              </button>
+              <button
+                className="mobile-sheet-row is-danger"
+                onClick={() => runTableAction(() => editor?.chain().focus().deleteTable().run())}
+                type="button"
+              >
+                <Icon name="tableDelete" />
+                <span>{translate('deleteTable')}</span>
+              </button>
+            </div>
+          </section>
+        </>,
+        document.body,
+      )
+    : null;
+
   const canUndo = editor?.can().undo() ?? false;
   const canRedo = editor?.can().redo() ?? false;
+  const inTable = editor?.isActive('table') ?? false;
 
   const visualActions = (
     <>
@@ -1184,55 +1637,77 @@ function MobileToolbar({
         direction="undo"
         disabled={!canUndo}
         label={labels.undo}
-        onClick={() => editor?.chain().focus().undo().run()}
+        onClick={() => visualChain()?.undo().run()}
       />
       <MobileHistoryButton
         direction="redo"
         disabled={!canRedo}
         label={labels.redo}
-        onClick={() => editor?.chain().focus().redo().run()}
+        onClick={() => visualChain()?.redo().run()}
       />
+      {inTable ? (
+        <button
+          aria-expanded={tableOpen}
+          aria-label={translate('tableEditing')}
+          className={clsx('mobile-toolbar-pill', tableOpen && 'is-active')}
+          onClick={openTableSheet}
+          onMouseDown={preventEditorBlur}
+          onPointerDown={preventEditorBlur}
+          title={translate('tableEditing')}
+          type="button"
+        >
+          <Icon name="table" />
+          <span>{translate('tableEditing')}</span>
+        </button>
+      ) : null}
       <span className="mobile-format-bar__separator" aria-hidden="true" />
       <MobileActionButton
         active={editor?.isActive('heading', { level: 1 }) ?? false}
         icon="heading1"
         label={labels.heading1}
-        onClick={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()}
+        onClick={() => visualChain()?.toggleHeading({ level: 1 }).run()}
         disabled={!editor}
       />
       <MobileActionButton
         active={editor?.isActive('heading', { level: 2 }) ?? false}
         icon="heading2"
         label={labels.heading2}
-        onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
+        onClick={() => visualChain()?.toggleHeading({ level: 2 }).run()}
         disabled={!editor}
       />
       <MobileActionButton
         active={editor?.isActive('bold') ?? false}
         icon="bold"
         label={labels.bold}
-        onClick={() => editor?.chain().focus().toggleBold().run()}
+        onClick={() => visualChain()?.toggleBold().run()}
         disabled={!editor}
       />
       <MobileActionButton
         active={editor?.isActive('italic') ?? false}
         icon="italic"
         label={labels.italic}
-        onClick={() => editor?.chain().focus().toggleItalic().run()}
+        onClick={() => visualChain()?.toggleItalic().run()}
         disabled={!editor}
       />
       <MobileActionButton
         active={editor?.isActive('underline') ?? false}
         icon="underline"
         label={labels.underline}
-        onClick={() => editor?.chain().focus().toggleUnderline().run()}
+        onClick={() => visualChain()?.toggleUnderline().run()}
         disabled={!editor}
       />
       <MobileActionButton
         active={editor?.isActive('strike') ?? false}
         icon="strike"
         label={labels.strike}
-        onClick={() => editor?.chain().focus().toggleStrike().run()}
+        onClick={() => visualChain()?.toggleStrike().run()}
+        disabled={!editor}
+      />
+      <MobileActionButton
+        active={(editor?.isActive('link') ?? false) || linkOpen}
+        icon="link"
+        label={labels.link}
+        onClick={openLinkEditor}
         disabled={!editor}
       />
       <MobileActionButton
@@ -1244,8 +1719,14 @@ function MobileToolbar({
       />
       <MobileActionButton
         icon="math"
-        label={labels.math}
-        onClick={() => editor?.chain().focus().insertInlineMath().run()}
+        label={translate('inlineMath')}
+        onClick={() => visualChain(true)?.insertInlineMath().run()}
+        disabled={!editor}
+      />
+      <MobileActionButton
+        badgeText="$$"
+        label={translate('blockMath')}
+        onClick={() => visualChain(true)?.insertMathBlock().run()}
         disabled={!editor}
       />
       <span className="mobile-format-bar__separator" aria-hidden="true" />
@@ -1253,55 +1734,53 @@ function MobileToolbar({
         active={editor?.isActive('bulletList') ?? false}
         icon="bullet"
         label={labels.bullet}
-        onClick={() => editor?.chain().focus().toggleBulletList().run()}
+        onClick={() => visualChain()?.toggleBulletList().run()}
         disabled={!editor}
       />
       <MobileActionButton
         active={editor?.isActive('orderedList') ?? false}
         icon="ordered"
         label={labels.ordered}
-        onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+        onClick={() => visualChain()?.toggleOrderedList().run()}
         disabled={!editor}
       />
       <MobileActionButton
         active={editor?.isActive('taskList') ?? false}
         icon="task"
         label={labels.task}
-        onClick={() => editor?.chain().focus().toggleTaskList().run()}
+        onClick={() => visualChain()?.toggleTaskList().run()}
         disabled={!editor}
       />
       <MobileActionButton
         active={editor?.isActive('blockquote') ?? false}
         icon="quote"
         label={labels.quote}
-        onClick={() => editor?.chain().focus().toggleBlockquote().run()}
+        onClick={() => visualChain()?.toggleBlockquote().run()}
         disabled={!editor}
       />
       <MobileActionButton
+        active={inTable}
         icon="table"
-        label={labels.table}
-        onClick={() =>
-          editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
-        }
+        label={inTable ? translate('tableEditing') : labels.table}
+        onClick={() => {
+          if (inTable) {
+            openTableSheet();
+            return;
+          }
+          visualChain(true)?.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+        }}
         disabled={!editor}
       />
       <MobileActionButton
         icon="diagram"
         label={labels.mermaid}
-        onClick={() => editor?.chain().focus().insertMermaidBlock('').run()}
+        onClick={() => visualChain(true)?.insertMermaidBlock('').run()}
         disabled={!editor}
       />
       <MobileActionButton
         icon="image"
         label={labels.image}
         onClick={onInsertImage}
-        disabled={!editor}
-      />
-      <MobileActionButton
-        active={(editor?.isActive('link') ?? false) || linkOpen}
-        icon="link"
-        label={labels.link}
-        onClick={openLinkEditor}
         disabled={!editor}
       />
       <MobileActionButton
@@ -1331,10 +1810,18 @@ function MobileToolbar({
         label={labels.findReplace}
         onClick={runSearchAction}
       />
+      {onGoToLine ? (
+        <MobileActionButton
+          badgeText={sourceCursor ? `L${sourceCursor.line}` : ':L'}
+          label={translate('goToLine')}
+          onClick={onGoToLine}
+        />
+      ) : null}
       <span className="mobile-format-bar__separator" aria-hidden="true" />
       {SOURCE_MARKDOWN_INSERTS.map((insert) => (
         <MobileActionButton
-          icon={insert.icon}
+          badgeText={insert.labelKey === 'blockMath' ? '$$' : undefined}
+          icon={insert.labelKey === 'blockMath' ? undefined : insert.icon}
           key={insert.labelKey}
           label={translate(insert.labelKey)}
           onClick={() => insertSourceMarkdown(insert)}
@@ -1384,11 +1871,11 @@ function MobileToolbar({
             <Icon name="save" />
           </button>
           <button
-            aria-label={sourceMode ? labels.visual : labels.source}
+            aria-label={sourceMode ? translate('switchVisual') : translate('switchSource')}
             aria-pressed={sourceMode}
             className={clsx('mobile-header__button', sourceMode && 'is-active')}
             onClick={onToggleSourceMode}
-            title={sourceMode ? labels.visual : labels.source}
+            title={sourceMode ? translate('switchVisual') : translate('switchSource')}
             type="button"
           >
             <Icon name="source" />
@@ -1447,6 +1934,8 @@ function MobileToolbar({
 
       {moreSheet}
       {linkSheet}
+      {linkActionSheet}
+      {tableSheet}
     </>
   );
 }

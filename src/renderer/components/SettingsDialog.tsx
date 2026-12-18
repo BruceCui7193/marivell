@@ -19,6 +19,7 @@ import {
   type LiquidGlassSettings,
 } from '../settings';
 import { setAppLanguage, translate, useAppLanguage, type AppLanguage } from '../i18n';
+import { useMountedEnter } from '../utils/use-mounted-enter';
 
 type SettingsTab = 'general' | 'appearance' | 'about';
 
@@ -152,6 +153,32 @@ function NumberSlider({
   );
 }
 
+const LANGUAGE_OPTIONS: Array<{ id: AppLanguage; badge: string; label: string; sublabel: string }> = [
+  { id: 'zh-CN', badge: '中', label: '简体中文', sublabel: 'Simplified Chinese' },
+  { id: 'en', badge: 'EN', label: 'English', sublabel: '英文界面' },
+];
+
+function CheckMark() {
+  return (
+    <svg
+      aria-hidden="true"
+      className="settings-check-icon"
+      fill="none"
+      height="15"
+      viewBox="0 0 16 16"
+      width="15"
+    >
+      <path
+        d="M3.5 8.2L6.6 11.3L12.7 4.8"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+    </svg>
+  );
+}
+
 export default function SettingsDialog({
   onClose,
   theme,
@@ -174,6 +201,7 @@ export default function SettingsDialog({
   onSetGradient,
 }: SettingsDialogProps) {
   const appLanguage = useAppLanguage();
+  const entered = useMountedEnter(true);
   const [tab, setTab] = useState<SettingsTab>('general');
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
@@ -226,14 +254,14 @@ export default function SettingsDialog({
 
   return createPortal(
     <div
-      className="settings-dialog-overlay"
+      className={clsx('settings-dialog-overlay', !entered && 'is-entering')}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
         }
       }}
     >
-      <section aria-label={translate('settings')} aria-modal="true" className="settings-dialog" role="dialog">
+      <section aria-label={translate('settings')} aria-modal="true" className={clsx('settings-dialog', !entered && 'is-entering')} role="dialog">
         <header className="settings-dialog__header">
           <h2 className="settings-dialog__title">{translate('settings')}</h2>
           <button aria-label={translate('closeSettings')} className="settings-dialog__close" onClick={onClose} type="button">
@@ -270,14 +298,32 @@ export default function SettingsDialog({
             {tab === 'general' ? (
               <section className="settings-section">
                 <h3 className="settings-section__title">{translate('language')}</h3>
-                <select
-                  className="settings-select"
-                  onChange={(event) => setAppLanguage(event.target.value as AppLanguage)}
-                  value={appLanguage}
-                >
-                  <option value="zh-CN">简体中文</option>
-                  <option value="en">English</option>
-                </select>
+                <div className="settings-language-grid" role="radiogroup" aria-label={translate('language')}>
+                  {LANGUAGE_OPTIONS.map((option) => {
+                    const active = appLanguage === option.id;
+                    return (
+                      <button
+                        aria-checked={active}
+                        className={clsx('settings-language-card', active && 'is-active')}
+                        key={option.id}
+                        onClick={() => setAppLanguage(option.id)}
+                        role="radio"
+                        type="button"
+                      >
+                        <span className="settings-language-card__badge" aria-hidden="true">
+                          {option.badge}
+                        </span>
+                        <span className="settings-language-card__meta">
+                          <span className="settings-language-card__title">{option.label}</span>
+                          <span className="settings-language-card__sub">{option.sublabel}</span>
+                        </span>
+                        <span className="settings-language-card__check">
+                          {active ? <CheckMark /> : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </section>
             ) : null}
 
@@ -285,47 +331,88 @@ export default function SettingsDialog({
               <>
                 <section className="settings-section">
                   <h3 className="settings-section__title">{translate('themePalette')}</h3>
-                  <div className="settings-row">
-                    {(['system', 'light', 'dark'] as ThemeMode[]).map((mode) => (
-                      <button
-                        className={clsx('settings-option', theme === mode && 'is-active')}
-                        key={mode}
-                        onClick={() => onSetTheme(mode)}
-                        type="button"
-                      >
-                        {mode === 'system'
-                          ? translate('auto')
-                          : mode === 'light'
-                            ? translate('light')
-                            : translate('dark')}
-                      </button>
-                    ))}
+                  <div className="settings-subsection">
+                    <div className="settings-subsection__label">{translate('appearanceMode')}</div>
+                    <div className="settings-segmented" role="radiogroup" aria-label={translate('appearanceMode')}>
+                      {(['system', 'light', 'dark'] as ThemeMode[]).map((mode) => {
+                        const active = theme === mode;
+                        return (
+                          <button
+                            aria-checked={active}
+                            className={clsx('settings-segmented__item', active && 'is-active')}
+                            key={mode}
+                            onClick={() => onSetTheme(mode)}
+                            role="radio"
+                            type="button"
+                          >
+                            {mode === 'system'
+                              ? translate('auto')
+                              : mode === 'light'
+                                ? translate('light')
+                                : translate('dark')}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <select
-                    className="settings-select"
-                    onChange={(event) => onSetThemePalette(event.target.value as ThemePalette)}
-                    value={themePalette}
-                  >
-                    {THEME_PALETTE_OPTIONS.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {appLanguage === 'en' ? option.labelEn : option.label}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="settings-row">
-                    {GLASS_EFFECT_OPTIONS.map((option) => (
-                      <button
-                        className={clsx('settings-option', glassEffect === option.id && 'is-active')}
-                        key={option.id}
-                        onClick={() => onSetGlassEffect(option.id)}
-                        title={
-                          appLanguage === 'en' ? option.descriptionEn : option.description
-                        }
-                        type="button"
-                      >
-                        {appLanguage === 'en' ? option.labelEn : option.label}
-                      </button>
-                    ))}
+
+                  <div className="settings-subsection">
+                    <div className="settings-subsection__label">{translate('paletteScheme')}</div>
+                    <div className="settings-palette-grid" role="radiogroup" aria-label={translate('paletteScheme')}>
+                      {THEME_PALETTE_OPTIONS.map((option) => {
+                        const active = themePalette === option.id;
+                        return (
+                          <button
+                            aria-checked={active}
+                            className={clsx('settings-palette-card', active && 'is-active')}
+                            key={option.id}
+                            onClick={() => onSetThemePalette(option.id)}
+                            role="radio"
+                            title={appLanguage === 'en' ? option.descriptionEn : option.description}
+                            type="button"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="settings-palette-card__swatch"
+                              style={{ background: option.swatch }}
+                            />
+                            <span className="settings-palette-card__meta">
+                              <span className="settings-palette-card__title">
+                                {appLanguage === 'en' ? option.labelEn : option.label}
+                              </span>
+                              <span className="settings-palette-card__desc">
+                                {appLanguage === 'en' ? option.descriptionEn : option.description}
+                              </span>
+                            </span>
+                            <span className="settings-palette-card__check">
+                              {active ? <CheckMark /> : null}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="settings-subsection">
+                    <div className="settings-subsection__label">{translate('glassEffect')}</div>
+                    <div className="settings-segmented" role="radiogroup" aria-label={translate('glassEffect')}>
+                      {GLASS_EFFECT_OPTIONS.map((option) => {
+                        const active = glassEffect === option.id;
+                        return (
+                          <button
+                            aria-checked={active}
+                            className={clsx('settings-segmented__item', active && 'is-active')}
+                            key={option.id}
+                            onClick={() => onSetGlassEffect(option.id)}
+                            role="radio"
+                            title={appLanguage === 'en' ? option.descriptionEn : option.description}
+                            type="button"
+                          >
+                            {appLanguage === 'en' ? option.labelEn : option.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </section>
 

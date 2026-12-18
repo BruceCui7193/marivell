@@ -2,10 +2,13 @@ import { Extension } from '@tiptap/core';
 import type { JSONContent } from '@tiptap/core';
 import { DOMParser as ProseMirrorDOMParser, Fragment, Slice } from '@tiptap/pm/model';
 import { Plugin, TextSelection } from '@tiptap/pm/state';
+import { ReplaceStep } from '@tiptap/pm/transform';
 import type { EditorView } from '@tiptap/pm/view';
 import { isInsideTableCell, pasteRequiresPlainText } from '../clipboard';
 import { convertHtmlToMarkdown, looksLikeStructuredHtml } from '../html-to-markdown';
 import { parseMarkdownFragment } from '../markdown';
+import { forceActivateViewport } from '../virtualization/activation-controller';
+import { activateInlineMathGroupsInViewport } from '../virtualization/inline-math-group-registry';
 
 function hasMarkdownListStructure(text: string): boolean {
   // `\S.*` so single-character items like `- a` still count.
@@ -63,6 +66,39 @@ function stripMarkdownContainerPrefixes(text: string): string {
   }).join('\n');
 }
 
+function containsMathSyntax(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return false;
+  }
+
+  if (/\\\([\s\S]+?\\\)/.test(trimmed) || /\\\[[\s\S]+?\\\]/.test(trimmed)) {
+    return true;
+  }
+
+  if (/\$\$[\s\S]+?\$\$/.test(trimmed)) {
+    return true;
+  }
+
+  const singleDollar = trimmed.match(/(?<![\\$])\$([^$\n]+)\$(?!\$)/g) ?? [];
+  return singleDollar.some((match) => {
+    const inner = match.slice(1, -1).trim();
+    return /[a-zA-Z\\^_{}]/.test(inner) && !/^[\d\s.,]+$/.test(inner);
+  });
+}
+
+function contentContainsInlineMath(nodes: JSONContent[]): boolean {
+  for (const node of nodes) {
+    if (node.type === 'inlineMath') {
+      return true;
+    }
+    if (Array.isArray(node.content) && contentContainsInlineMath(node.content)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function looksLikeMarkdown(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) {
@@ -80,11 +116,7 @@ function looksLikeMarkdown(text: string): boolean {
   // Prefer unambiguous math delimiters. Single `$...$` is handled more
   // carefully by the parser; here we only treat it as Markdown when the
   // expression looks LaTeX-like (avoids `$5` currency false positives).
-  if (/\\\([\s\S]+?\\\)/.test(trimmed) || /\\\[[\s\S]+?\\\]/.test(trimmed)) {
-    return true;
-  }
-
-  if (/\$\$[\s\S]+?\$\$/.test(trimmed)) {
+  if (containsMathSyntax(trimmed)) {
     return true;
   }
 
@@ -94,11 +126,7 @@ function looksLikeMarkdown(text: string): boolean {
     return true;
   }
 
-  const singleDollar = trimmed.match(/(?<![\\$])\$([^$\n]+)\$(?!\$)/g) ?? [];
-  return singleDollar.some((match) => {
-    const inner = match.slice(1, -1).trim();
-    return /[a-zA-Z\\^_{}]/.test(inner) && !/^[\d\s.,]+$/.test(inner);
-  });
+  return false;
 }
 
 function parseContentFromMarkdown(markdown: string) {
@@ -239,12 +267,7 @@ function insertHtmlTable(view: EditorView, tableElement: HTMLTableElement): bool
   return true;
 }
 
-/**
- * Insert JSON content with open slice edges so mid-paragraph paste merges
- * into the surrounding textblock instead of forcing closed block nodes.
- */
-function insertContentDirect(editor: any, content: JSONContent[]): boolean {
-  const { state, view } = editor;
+function buildContentSlice(state: any, content: JSONContent[], anchorPos?: number): Slice | null {
   // Markdown parsing promotes display math to a top-level inline node.  When
   // it is followed by another block, maxOpen would unwrap that node and turn
   // the formula into ordinary text, so give it a paragraph boundary instead.
@@ -259,11 +282,10 @@ function insertContentDirect(editor: any, content: JSONContent[]): boolean {
   const fragment = Fragment.from(nodes);
 
   if (!fragment.size) {
-    return false;
+    return null;
   }
 
-  const $from = state.selection.$from;
-  let slice: Slice;
+  const $from = anchorPos != null ? state.doc.resolve(anchorPos) : state.selection.$from;
 
   // Single paragraph/heading pasted into a textblock → open both ends so the
   // inline content joins the surrounding block (Typora-like mid-line paste).
@@ -273,47 +295,83 @@ function insertContentDirect(editor: any, content: JSONContent[]): boolean {
     $from.parent.isTextblock &&
     fragment.firstChild.type.name === $from.parent.type.name
   ) {
-    slice = new Slice(fragment, 1, 1);
-  } else if (
+    return new Slice(fragment, 1, 1);
+  }
+  if (
     fragment.childCount === 1 &&
     fragment.firstChild?.isTextblock &&
     $from.parent.isTextblock
   ) {
     // e.g. pasting a heading into a paragraph: still open so text merges when possible.
-    slice = new Slice(fragment, 1, 1);
-  } else if (
+    return new Slice(fragment, 1, 1);
+  }
+  if (
     fragment.childCount === 1 &&
     fragment.firstChild?.type.name === 'inlineMath'
   ) {
     // Whole math nodes must not be opened; that would strip $ / $$ wrappers
     // and paste only the raw LaTeX body as plain text.
-    slice = new Slice(fragment, 0, 0);
-  } else {
-    // Open only a boundary paragraph/heading so mid-paragraph paste can merge.
-    // Opening through containers such as lists, quotes, tables, code or math
-    // destroys the outer structure and turns rich content back into text.
-    let openStart = 0;
-    for (
-      let node = fragment.firstChild;
-      node && (node.type.name === 'paragraph' || node.type.name === 'heading');
-      node = node.firstChild
-    ) {
-      openStart += 1;
-    }
-    let openEnd = 0;
-    for (
-      let node = fragment.lastChild;
-      node && (node.type.name === 'paragraph' || node.type.name === 'heading');
-      node = node.lastChild
-    ) {
-      openEnd += 1;
-    }
-    slice = new Slice(fragment, openStart, openEnd);
+    return new Slice(fragment, 0, 0);
   }
 
-  const tr = state.tr.replaceSelection(slice);
+  // Open only a boundary paragraph/heading so mid-paragraph paste can merge.
+  // Opening through containers such as lists, quotes, tables, code or math
+  // destroys the outer structure and turns rich content back into text.
+  let openStart = 0;
+  for (
+    let node = fragment.firstChild;
+    node && (node.type.name === 'paragraph' || node.type.name === 'heading');
+    node = node.firstChild
+  ) {
+    openStart += 1;
+  }
+  let openEnd = 0;
+  for (
+    let node = fragment.lastChild;
+    node && (node.type.name === 'paragraph' || node.type.name === 'heading');
+    node = node.lastChild
+  ) {
+    openEnd += 1;
+  }
+  return new Slice(fragment, openStart, openEnd);
+}
+
+/**
+ * Insert JSON content with open slice edges so mid-paragraph paste merges
+ * into the surrounding textblock instead of forcing closed block nodes.
+ */
+function insertContentDirect(editor: any, content: JSONContent[]): boolean {
+  const { state, view } = editor;
+  const slice = buildContentSlice(state, content);
+  if (!slice) {
+    return false;
+  }
+
+  const tr = state.tr.replaceSelection(slice).setMeta('skipMathAutoParse', true);
   tr.setSelection(TextSelection.near(tr.doc.resolve(tr.selection.to)));
   view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
+function replaceRangeWithMarkdown(
+  editor: any,
+  from: number,
+  to: number,
+  text: string,
+): boolean {
+  const content = parseContentFromMarkdown(text);
+  if (!content) {
+    return false;
+  }
+  const { state, view } = editor;
+  const slice = buildContentSlice(state, content, from);
+  if (!slice) {
+    return false;
+  }
+  const tr = state.tr.replaceRange(from, to, slice).setMeta('skipMathAutoParse', true);
+  tr.setSelection(TextSelection.near(tr.doc.resolve(tr.selection.to)));
+  view.dispatch(tr.scrollIntoView());
+  flushNodeViews(editor);
   return true;
 }
 
@@ -541,21 +599,256 @@ export function createMarkdownPasteExtension() {
     name: 'markdownPaste',
 
     addProseMirrorPlugins() {
+      const editor = this.editor;
       return [
         new Plugin({
           props: {
-            handlePaste: (view, event) => {
-              const handled = pasteClipboardPayload(this.editor, {
-                text: event.clipboardData?.getData('text/plain') ?? '',
-                html: event.clipboardData?.getData('text/html') ?? '',
-                markdown: extractMarkdownFromClipboard(event),
-                files: Array.from(event.clipboardData?.files ?? []),
+            handlePaste: (_view, event) => {
+              const text = event.clipboardData?.getData('text/plain') ?? '';
+              const html = event.clipboardData?.getData('text/html') ?? '';
+              const markdown = extractMarkdownFromClipboard(event);
+              const files = Array.from(event.clipboardData?.files ?? []);
+
+              // On some Android OEM WebViews, a native paste event can arrive with
+              // an empty clipboardData payload even though Android ClipboardManager
+              // holds text. Fall back to the native clipboard bridge when available.
+              if (
+                !text &&
+                !html &&
+                !markdown &&
+                files.length === 0 &&
+                typeof window !== 'undefined' &&
+                window.markdownEditor?.readClipboard
+              ) {
+                event.preventDefault();
+                void window.markdownEditor.readClipboard().then((nativeClip) => {
+                  if (editor.isDestroyed || !nativeClip) {
+                    return;
+                  }
+                  const nativeText = nativeClip.text ?? '';
+                  const nativeHtml = nativeClip.html ?? '';
+                  if (!nativeText && !nativeHtml) {
+                    return;
+                  }
+                  const handledNative = pasteClipboardPayload(editor, {
+                    text: nativeText,
+                    html: nativeHtml,
+                  });
+                  if (!handledNative && nativeText) {
+                    insertPlainText(editor.view, nativeText);
+                  }
+                });
+                return true;
+              }
+
+              const handled = pasteClipboardPayload(editor, {
+                text,
+                html,
+                markdown,
+                files,
               });
               if (handled) {
                 event.preventDefault();
               }
               return handled;
             },
+
+            handleTextInput: (view, from, to, text) => {
+              // Android IME clipboard managers (Gboard, Sogou, Baidu, etc.) commit
+              // multi-character strings via InputConnection.commitText instead of
+              // firing a DOM paste event. Parse math or multi-line Markdown commits
+              // so formulas render immediately while keeping single-key typing untouched.
+              if (
+                text.length < 3 ||
+                pasteRequiresPlainText(view) ||
+                isInsideTableCell(view)
+              ) {
+                return false;
+              }
+              const shouldParse =
+                containsMathSyntax(text) || (text.includes('\n') && looksLikeMarkdown(text));
+              if (!shouldParse) {
+                return false;
+              }
+              try {
+                return replaceRangeWithMarkdown(editor, from, to, text);
+              } catch {
+                return false;
+              }
+            },
+
+            handleDOMEvents: {
+              beforeinput: (view, rawEvent) => {
+                const event = rawEvent as InputEvent;
+                if (
+                  event.inputType !== 'insertFromPaste' &&
+                  event.inputType !== 'insertText' &&
+                  event.inputType !== 'insertReplacementText'
+                ) {
+                  return false;
+                }
+                if (pasteRequiresPlainText(view) || isInsideTableCell(view)) {
+                  return false;
+                }
+                const text =
+                  event.data ?? event.dataTransfer?.getData('text/plain') ?? '';
+                const html = event.dataTransfer?.getData('text/html') ?? '';
+                if (text.length < 3) {
+                  return false;
+                }
+                const shouldParse =
+                  containsMathSyntax(text) ||
+                  (text.includes('\n') && looksLikeMarkdown(text));
+                if (!shouldParse) {
+                  return false;
+                }
+                const handled = pasteClipboardPayload(editor, { text, html });
+                if (handled) {
+                  event.preventDefault();
+                }
+                return handled;
+              },
+
+              compositionend: (view, rawEvent) => {
+                const event = rawEvent as CompositionEvent;
+                const data = event.data ?? '';
+                if (data.length < 3 || !containsMathSyntax(data)) {
+                  return false;
+                }
+                queueMicrotask(() => {
+                  if (editor.isDestroyed || view.composing) {
+                    return;
+                  }
+                  if (pasteRequiresPlainText(view) || isInsideTableCell(view)) {
+                    return;
+                  }
+                  const { state } = view;
+                  const { $from, empty } = state.selection;
+                  if (!empty || !$from.parent.isTextblock) {
+                    return;
+                  }
+                  const blockStart = $from.start();
+                  const offsetInBlock = $from.parentOffset;
+                  const textBefore = $from.parent.textBetween(0, offsetInBlock, '\n', '\0');
+                  if (!textBefore.endsWith(data)) {
+                    return;
+                  }
+                  const replaceFrom = $from.pos - data.length;
+                  if (replaceFrom < blockStart) {
+                    return;
+                  }
+                  try {
+                    replaceRangeWithMarkdown(editor, replaceFrom, $from.pos, data);
+                  } catch {
+                    // Leave committed text intact if parsing fails.
+                  }
+                });
+                return false;
+              },
+            },
+          },
+
+          appendTransaction: (transactions, _oldState, newState) => {
+            if (!transactions.some((tr) => tr.docChanged)) {
+              return null;
+            }
+            if (editor.view?.composing) {
+              return null;
+            }
+            for (const tr of transactions) {
+              if (
+                tr.getMeta('skipMathAutoParse') ||
+                tr.getMeta('pasteFlush') ||
+                tr.getMeta('addToHistory') === false ||
+                tr.getMeta('history$')
+              ) {
+                return null;
+              }
+            }
+
+            // Safety net for Android IME commits applied directly via ProseMirror's
+            // DOMObserver (bypassing paste, beforeinput, and handleTextInput).
+            let candidate: { from: number; to: number; text: string } | null = null;
+            for (let tIndex = 0; tIndex < transactions.length; tIndex += 1) {
+              const tr = transactions[tIndex]!;
+              for (let sIndex = 0; sIndex < tr.steps.length; sIndex += 1) {
+                const step = tr.steps[sIndex];
+                if (!(step instanceof ReplaceStep)) {
+                  continue;
+                }
+                const insertedSize = step.slice.content.size;
+                if (insertedSize < 3 || insertedSize > 20_000) {
+                  continue;
+                }
+                const insertedText = step.slice.content.textBetween(
+                  0,
+                  insertedSize,
+                  '\n',
+                  '\0',
+                );
+                if (!containsMathSyntax(insertedText)) {
+                  continue;
+                }
+
+                // Map [step.from, step.from + insertedSize] through remaining steps & transactions.
+                let mappedFrom = step.from;
+                let mappedTo = step.from + insertedSize;
+                for (let laterStep = sIndex + 1; laterStep < tr.mapping.maps.length; laterStep += 1) {
+                  mappedFrom = tr.mapping.maps[laterStep]!.map(mappedFrom, 1);
+                  mappedTo = tr.mapping.maps[laterStep]!.map(mappedTo, -1);
+                }
+                for (let laterTr = tIndex + 1; laterTr < transactions.length; laterTr += 1) {
+                  mappedFrom = transactions[laterTr]!.mapping.map(mappedFrom, 1);
+                  mappedTo = transactions[laterTr]!.mapping.map(mappedTo, -1);
+                }
+                if (mappedTo <= mappedFrom || mappedTo > newState.doc.content.size) {
+                  continue;
+                }
+                const actualText = newState.doc.textBetween(mappedFrom, mappedTo, '\n', '\0');
+                if (actualText !== insertedText) {
+                  continue;
+                }
+                const $pos = newState.doc.resolve(mappedFrom);
+                if (
+                  !$pos.parent.isTextblock ||
+                  $pos.parent.type.name === 'codeBlock' ||
+                  $pos.parent.type.name === 'inlineMath'
+                ) {
+                  continue;
+                }
+                let insideCell = false;
+                for (let depth = $pos.depth; depth >= 0; depth -= 1) {
+                  const name = $pos.node(depth).type.name;
+                  if (name === 'tableCell' || name === 'tableHeader') {
+                    insideCell = true;
+                    break;
+                  }
+                }
+                if (insideCell) {
+                  continue;
+                }
+                candidate = { from: mappedFrom, to: mappedTo, text: insertedText };
+              }
+            }
+
+            if (!candidate) {
+              return null;
+            }
+
+            const parsed = parseContentFromMarkdown(candidate.text);
+            if (!parsed || !contentContainsInlineMath(parsed)) {
+              return null;
+            }
+            const slice = buildContentSlice(newState, parsed, candidate.from);
+            if (!slice) {
+              return null;
+            }
+            const nextTr = newState.tr
+              .replaceRange(candidate.from, candidate.to, slice)
+              .setMeta('skipMathAutoParse', true);
+            nextTr.setSelection(TextSelection.near(nextTr.doc.resolve(nextTr.selection.to)));
+            flushNodeViews(editor);
+            return nextTr;
           },
         }),
       ];
@@ -564,12 +857,12 @@ export function createMarkdownPasteExtension() {
 }
 
 /**
- * Work around a Tiptap React timing issue: when block-level nodes with custom
- * React NodeViews (e.g. code blocks) are inserted via insertContent, the
- * contentDOM element may not get attached to the DOM because the NodeViewContent
- * ref callback runs inside a React render that is deferred by the event-loop
- * batching. Re-dispatching a no-op transaction after a microtask forces
- * ProseMirror to re-evaluate node views and attach contentDOM.
+ * Work around a Tiptap React timing issue and lazy math virtualization:
+ * 1) Re-dispatch a no-op transaction after a microtask so React NodeViews
+ *    (e.g. code blocks) attach their contentDOM.
+ * 2) Activate newly pasted/inserted virtual & inline-math nodes in the
+ *    visible viewport so KaTeX renders immediately instead of staying as a
+ *    raw placeholder until scroll.
  */
 function flushNodeViews(editor: any): void {
   if (editor.isDestroyed) return;
@@ -577,6 +870,17 @@ function flushNodeViews(editor: any): void {
     if (editor.isDestroyed) return;
     // Use live editor.state — the state captured at paste time is stale.
     editor.view.dispatch(editor.state.tr.setMeta('pasteFlush', true));
+    const activateVisible = () => {
+      if (editor.isDestroyed) return;
+      const frame = editor.view.dom.closest?.('.editor-frame') as HTMLElement | null;
+      if (!frame) return;
+      forceActivateViewport(frame, 400, undefined, true);
+      activateInlineMathGroupsInViewport(frame, 1600, undefined, undefined, undefined, false, true);
+    };
+    activateVisible();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(activateVisible);
+    }
   });
 }
 

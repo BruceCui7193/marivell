@@ -87,9 +87,27 @@ function createUntitledDocument(): EditorDocumentState {
   };
 }
 
-function resolveTheme(theme: ThemeMode): 'light' | 'dark' {
+const ANDROID_RECOVERY_DRAFT_KEY = 'marivell-android-recovery-draft';
+
+interface AndroidRecoveryDraft {
+  path: string | null;
+  title: string;
+  markdown: string;
+  savedMarkdown: string;
+  timestamp: number;
+}
+
+function clearAndroidRecoveryDraft(): void {
+  try {
+    window.localStorage.removeItem(ANDROID_RECOVERY_DRAFT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function resolveTheme(theme: ThemeMode, systemDark: boolean): 'light' | 'dark' {
   if (theme === 'system') {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    return systemDark ? 'dark' : 'light';
   }
 
   return theme;
@@ -143,10 +161,13 @@ export default function App() {
     loadGlassCustomization,
   );
   const [gradient, setGradient] = useState<GradientSettings>(loadGradient);
+  const [systemDark, setSystemDark] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches,
+  );
   const documentRef = useRef(editorDocument);
   useAppLanguage();
 
-  const resolvedTheme = useMemo(() => resolveTheme(theme), [theme]);
+  const resolvedTheme = useMemo(() => resolveTheme(theme, systemDark), [systemDark, theme]);
 
   useEffect(() => {
     documentRef.current = editorDocument;
@@ -162,20 +183,19 @@ export default function App() {
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    const listener = () => {
-      if (theme === 'system') {
-        document.documentElement.dataset.theme = resolveTheme(theme);
-      }
+    const listener = (event: MediaQueryListEvent) => {
+      setSystemDark(event.matches);
     };
 
+    setSystemDark(mediaQuery.matches);
     mediaQuery.addEventListener('change', listener);
     return () => mediaQuery.removeEventListener('change', listener);
-  }, [theme]);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
     window.localStorage.setItem('markdown-editor-theme', theme);
-    void window.markdownEditor.setTheme(theme);
+    void window.markdownEditor.setTheme(isAndroidRuntime() ? resolvedTheme : theme);
   }, [resolvedTheme, theme]);
 
   useEffect(() => {
@@ -295,6 +315,7 @@ export default function App() {
     openedDocument: OpenedDocument,
     options?: { urgent?: boolean },
   ): void => {
+    clearAndroidRecoveryDraft();
     const apply = () => {
       setEditorDocument((current) => ({
         ...current,
@@ -319,6 +340,7 @@ export default function App() {
   }, [refreshFolderForDocument]);
 
   const applySavedDocument = useCallback((savedDocument: SavedDocument): void => {
+    clearAndroidRecoveryDraft();
     startTransition(() => {
       setEditorDocument((current) => ({
         ...current,
@@ -432,9 +454,19 @@ export default function App() {
   }, [applySavedDocument]);
 
   const createNewDocument = useCallback(async (): Promise<void> => {
+    if (isAndroidRuntime()) {
+      if (!(await confirmDiscardChanges())) {
+        return;
+      }
+      clearAndroidRecoveryDraft();
+      setEditorDocument(createUntitledDocument());
+      setMessage(translate('ready'));
+      return;
+    }
+
     await window.markdownEditor.newWindow();
     setMessage(translate('newWindowOpened'));
-  }, []);
+  }, [confirmDiscardChanges]);
 
   const handleSetThemePalette = useCallback((palette: ThemePalette) => {
     setThemePalette(palette);
@@ -579,6 +611,97 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!isAndroidRuntime()) {
+      return;
+    }
+    const persistDraft = () => {
+      const current = documentRef.current;
+      if (!current.dirty || !current.markdown.trim()) {
+        clearAndroidRecoveryDraft();
+        return;
+      }
+      try {
+        const draft: AndroidRecoveryDraft = {
+          path: current.path,
+          title: current.title,
+          markdown: current.markdown,
+          savedMarkdown: current.savedMarkdown,
+          timestamp: Date.now(),
+        };
+        window.localStorage.setItem(ANDROID_RECOVERY_DRAFT_KEY, JSON.stringify(draft));
+      } catch {
+        // ignore quota errors
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        persistDraft();
+      }
+    };
+    const handleClearDraft = () => {
+      clearAndroidRecoveryDraft();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', persistDraft);
+    window.addEventListener('marivell:clear-recovery-draft', handleClearDraft);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', persistDraft);
+      window.removeEventListener('marivell:clear-recovery-draft', handleClearDraft);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isAndroidRuntime()) {
+      return;
+    }
+    const raw = window.localStorage.getItem(ANDROID_RECOVERY_DRAFT_KEY);
+    if (!raw) {
+      return;
+    }
+    try {
+      const draft = JSON.parse(raw) as Partial<AndroidRecoveryDraft>;
+      if (typeof draft.markdown !== 'string' || !draft.markdown.trim()) {
+        clearAndroidRecoveryDraft();
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        if (documentRef.current.path || documentRef.current.markdown.trim() || discardConfirmRef.current) {
+          return;
+        }
+        const dialog: AppDialogOptions = {
+          title: translate('recoverDraftTitle'),
+          message: translate('recoverDraftMessage'),
+          detail: translate('recoverDraftDetail'),
+          buttons: [
+            { value: 'recover', label: translate('recoverDraftAction'), variant: 'primary' },
+            { value: 'discard', label: translate('discardChanges'), variant: 'danger' },
+          ],
+          cancelValue: 'discard',
+          onResolve: (choice) => {
+            clearAndroidRecoveryDraft();
+            if (choice === 'recover') {
+              setEditorDocument((current) => ({
+                ...current,
+                path: draft.path ?? null,
+                title: draft.title || translate('untitled'),
+                markdown: draft.markdown ?? '',
+                savedMarkdown: draft.savedMarkdown ?? '',
+                dirty: true,
+              }));
+            }
+          },
+        };
+        discardConfirmRef.current = dialog;
+        setDiscardConfirm(dialog);
+      }, 320);
+      return () => window.clearTimeout(timer);
+    } catch {
+      clearAndroidRecoveryDraft();
+    }
+  }, []);
+
+  useEffect(() => {
     const onAndroidBack = (event: Event) => {
       if (discardConfirmRef.current) {
         event.preventDefault();
@@ -590,8 +713,8 @@ export default function App() {
         setSettingsOpen(false);
       }
     };
-    window.addEventListener('marivell:android-back', onAndroidBack);
-    return () => window.removeEventListener('marivell:android-back', onAndroidBack);
+    window.addEventListener('marivell:android-back', onAndroidBack, true);
+    return () => window.removeEventListener('marivell:android-back', onAndroidBack, true);
   }, [resolveDiscardConfirm, settingsOpen]);
 
   useEffect(() => {

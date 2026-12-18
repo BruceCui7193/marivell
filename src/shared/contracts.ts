@@ -156,6 +156,8 @@ export interface MarkdownEditorApi {
   getPathForFile?: (file: unknown) => string;
   resolveImageSource?: (source: string, documentPath: string | null) => string;
   openExternal: (url: string) => Promise<void>;
+  readClipboard?: () => Promise<{ text: string; html: string } | null>;
+  writeClipboard?: (payload: { text: string; html?: string }) => Promise<boolean>;
   exportClipboardDebug: () => Promise<string | null>;
   exportAsPdf: (payload: ExportDocumentPayload) => Promise<boolean>;
   exportAsImage: (payload: ExportDocumentPayload) => Promise<boolean>;

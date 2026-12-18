@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import clsx from 'clsx';
 import { createPortal } from 'react-dom';
+import { useMountedEnter } from '../utils/use-mounted-enter';
 
 export type AppDialogButtonVariant = 'primary' | 'danger' | 'ghost';
 
@@ -32,6 +33,7 @@ export default function AppDialog({
   onResolve,
 }: AppDialogProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const entered = useMountedEnter(true);
 
   useEffect(() => {
     const preferred = dialogRef.current?.querySelector<HTMLButtonElement>(
@@ -52,11 +54,11 @@ export default function AppDialog({
   }, [cancelValue, onResolve]);
 
   return createPortal(
-    <div className="app-dialog-overlay" ref={dialogRef}>
+    <div className={clsx('app-dialog-overlay', !entered && 'is-entering')} ref={dialogRef}>
       <section
         aria-label={title}
         aria-modal="true"
-        className="app-dialog"
+        className={clsx('app-dialog', !entered && 'is-entering')}
         role="alertdialog"
       >
         <h2 className="app-dialog__title">{title}</h2>

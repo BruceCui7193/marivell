@@ -59,22 +59,42 @@ export function isTouchDevice(): boolean {
   return coarsePointer || navigator.maxTouchPoints > 0;
 }
 
+export function isMobileLayoutViewport(breakpointPx = 768): boolean {
+  if (!isBrowser()) {
+    return false;
+  }
+
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const mediaMatches =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia(`(max-width: ${breakpointPx}px)`).matches;
+  const shortSide = Math.min(width, height);
+  const androidCompact =
+    isAndroidRuntime() && (width <= 900 || height <= 520 || shortSide <= 600);
+  const touchShortViewport = isTouchDevice() && height <= 520;
+
+  return mediaMatches || androidCompact || touchShortViewport;
+}
+
+export function syncMobileLayoutAttributes(breakpointPx = 768): boolean {
+  const isMobile = isMobileLayoutViewport(breakpointPx);
+  if (typeof document !== 'undefined' && document.documentElement) {
+    const root = document.documentElement;
+    root.dataset.mobileLayout = isMobile ? 'true' : 'false';
+    const isLandscape =
+      isMobile &&
+      window.innerWidth > window.innerHeight &&
+      window.innerHeight <= 600;
+    root.dataset.landscape = isLandscape ? 'true' : 'false';
+  }
+  return isMobile;
+}
+
 export function useIsMobileLayout(breakpointPx = 768): boolean {
-  const getMatches = (): boolean => {
-    if (!isBrowser()) {
-      return false;
-    }
-
-    const mediaMatches =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia(`(max-width: ${breakpointPx}px)`).matches;
-    const androidCompact =
-      isAndroidRuntime() && window.innerWidth <= 900;
-
-    return mediaMatches || androidCompact;
-  };
-
-  const [isMobileLayout, setIsMobileLayout] = useState(getMatches);
+  const [isMobileLayout, setIsMobileLayout] = useState(() =>
+    syncMobileLayoutAttributes(breakpointPx),
+  );
 
   useEffect(() => {
     if (!isBrowser()) {
@@ -86,10 +106,7 @@ export function useIsMobileLayout(breakpointPx = 768): boolean {
         ? window.matchMedia(`(max-width: ${breakpointPx}px)`)
         : null;
     const update = (): void => {
-      setIsMobileLayout(
-        Boolean(mediaQuery?.matches) ||
-          (isAndroidRuntime() && window.innerWidth <= 900),
-      );
+      setIsMobileLayout(syncMobileLayoutAttributes(breakpointPx));
     };
 
     update();

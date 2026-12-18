@@ -451,7 +451,11 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
     performance.now() - renderStart,
   );
   return (
-    <div className="source-editor" ref={rootRef}>
+    <div
+      className="source-editor"
+      data-composing={compositionActive ? 'true' : 'false'}
+      ref={rootRef}
+    >
       <div className="source-editor__gutter" aria-hidden="true" ref={gutterRef}>
         <div
           className="source-editor__gutter-window"

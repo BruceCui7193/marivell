@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import clsx from 'clsx';
 import { translate, useAppLanguage } from '../i18n';
+import { useMountedEnter } from '../utils/use-mounted-enter';
 
 interface GoToLineDialogProps {
   defaultValue: string;
@@ -16,6 +18,7 @@ export default function GoToLineDialog({
   useAppLanguage();
   const [value, setValue] = useState(defaultValue);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const entered = useMountedEnter(true);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -42,14 +45,14 @@ export default function GoToLineDialog({
 
   return createPortal(
     <div
-      className="app-dialog-overlay"
+      className={clsx('app-dialog-overlay', !entered && 'is-entering')}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onCancel();
         }
       }}
     >
-      <section aria-label={translate('goToLineTitle')} aria-modal="true" className="app-dialog" role="dialog">
+      <section aria-label={translate('goToLineTitle')} aria-modal="true" className={clsx('app-dialog', !entered && 'is-entering')} role="dialog">
         <h2 className="app-dialog__title">{translate('goToLineTitle')}</h2>
         <p className="app-dialog__message">{translate('goToLineMessage')}</p>
         <input

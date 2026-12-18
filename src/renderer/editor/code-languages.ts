@@ -24,6 +24,7 @@ export const CODE_LANGUAGE_OPTIONS: CodeLanguageOption[] = [
   { value: 'xml', label: 'XML / SVG' },
   { value: 'yaml', label: 'YAML' },
   { value: 'markdown', label: 'Markdown' },
+  { value: 'mermaid', label: 'Mermaid' },
 ];
 
 export function getCodeLanguageLabel(value: string | null | undefined): string {
