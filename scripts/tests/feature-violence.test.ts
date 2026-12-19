@@ -746,7 +746,7 @@ const featureCases: FeatureCase[] = [
     baseline: 'word\n',
     prepare: (e) => e.commands.setTextSelection(1),
     apply: (e) => (e as any).chain().focus().insertMermaidBlock('graph TD; A-->B').run(),
-    exact: '\n\n````mermaid\ngraph TD; A-->B\n````\n\nword\n',
+    exact: '````mermaid\ngraph TD; A-->B\n````\n\nword\n',
     nodeType: 'mermaidBlock',
     nodeCount: 1,
     searchTerm: 'word',

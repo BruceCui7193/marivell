@@ -15,6 +15,11 @@ export function useMountedEnter(active: boolean): boolean {
       return;
     }
 
+    if (typeof window.requestAnimationFrame !== 'function') {
+      setEntered(true);
+      return;
+    }
+
     let raf1 = 0;
     let raf2 = 0;
     raf1 = window.requestAnimationFrame(() => {
@@ -24,10 +29,10 @@ export function useMountedEnter(active: boolean): boolean {
     });
 
     return () => {
-      if (raf1) {
+      if (raf1 && typeof window.cancelAnimationFrame === 'function') {
         window.cancelAnimationFrame(raf1);
       }
-      if (raf2) {
+      if (raf2 && typeof window.cancelAnimationFrame === 'function') {
         window.cancelAnimationFrame(raf2);
       }
     };

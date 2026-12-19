@@ -56,7 +56,7 @@ export default function StatusBar({
           {dirty ? translate('unsaved') : translate('saved')}
         </span>
         <span
-          className="status-bar__mode"
+          className={sourceMode ? 'status-bar__mode is-source' : 'status-bar__mode'}
           title={sourceMode ? translate('source') : translate('visual')}
         >
           {sourceMode ? translate('source') : translate('visual')}

@@ -378,6 +378,7 @@ export const MathInline = Node.create({
       // Cache last rendered text to skip redundant KaTeX renders.
       let lastRenderedText: string | null = null;
       let destroyed = false;
+      let hostParagraph: HTMLElement | null = null;
       const overflowEntry: MathOverflowEntry = {
         isBlock,
         dom,
@@ -409,6 +410,9 @@ export const MathInline = Node.create({
         pendingMathOverflowEntries.delete(overflowEntry);
         if (dom.classList.contains('is-overflowing')) {
           dom.classList.remove('is-overflowing');
+        }
+        if (dom.classList.contains('has-math-tag')) {
+          dom.classList.remove('has-math-tag');
         }
         lastRenderedText = null;
         placeholderView.styleKey = null;
@@ -509,6 +513,24 @@ export const MathInline = Node.create({
           }
         } finally {
           recordKatexInjectMs(performance.now() - injectStart);
+        }
+
+        if (isBlock) {
+          const hasTag =
+            previewDOM.querySelector('.katex-display > .katex > .katex-html > .tag') !== null;
+          if (dom.classList.contains('has-math-tag') !== hasTag) {
+            dom.classList.toggle('has-math-tag', hasTag);
+          }
+        }
+      };
+
+      const syncHostParagraphClass = (): void => {
+        if (!isBlock || destroyed || dom.parentElement?.tagName !== 'P') {
+          return;
+        }
+        hostParagraph = dom.parentElement;
+        if (!hostParagraph.classList.contains('math-block-paragraph')) {
+          hostParagraph.classList.add('math-block-paragraph');
         }
       };
 
@@ -877,10 +899,14 @@ export const MathInline = Node.create({
             ? Math.min(frameRect.bottom, formatBar.getBoundingClientRect().top)
             : frameRect.bottom;
           const visibleBottom = bottomObstacle - 16;
+          const topBar = document.querySelector<HTMLElement>('.toolbar, .mobile-header');
+          const topObstacle = topBar
+            ? Math.max(frameRect.top, topBar.getBoundingClientRect().bottom)
+            : frameRect.top;
           if (domRect.bottom > visibleBottom) {
             frame.scrollTop += domRect.bottom - visibleBottom;
-          } else if (domRect.top < frameRect.top + 16) {
-            frame.scrollTop -= frameRect.top + 16 - domRect.top;
+          } else if (domRect.top < topObstacle + 16) {
+            frame.scrollTop -= topObstacle + 16 - domRect.top;
           }
         };
         if (editScrollTimer !== null) {
@@ -923,6 +949,7 @@ export const MathInline = Node.create({
 
       mathLog('nodeView created:', node.textContent);
       if (isBlock) {
+        queueMicrotask(syncHostParagraphClass);
         showBlockPlaceholder();
         unregisterActivation = registerVirtualNodeView(
           nodeViewId,
@@ -1006,6 +1033,9 @@ export const MathInline = Node.create({
             }
           }
           if (isBlock) {
+            if (!hostParagraph) {
+              syncHostParagraphClass();
+            }
             if (blockPreviewActive) {
               renderPreview(node.textContent);
               queueMathOverflowCheck(overflowEntry);
@@ -1043,6 +1073,17 @@ export const MathInline = Node.create({
           if (dom.classList.contains('is-overflowing')) {
             dom.classList.remove('is-overflowing');
           }
+          if (dom.classList.contains('has-math-tag')) {
+            dom.classList.remove('has-math-tag');
+          }
+          if (
+            hostParagraph &&
+            hostParagraph.isConnected &&
+            !hostParagraph.querySelector('.math-block-node')
+          ) {
+            hostParagraph.classList.remove('math-block-paragraph');
+          }
+          hostParagraph = null;
           if (editScrollTimer !== null) {
             window.clearTimeout(editScrollTimer);
             editScrollTimer = null;

@@ -1,7 +1,8 @@
 import { createLowlight } from 'lowlight';
-import type { AnyExtension } from '@tiptap/core';
+import { mergeAttributes, type AnyExtension } from '@tiptap/core';
 import Link from '@tiptap/extension-link';
 import Code from '@tiptap/extension-code';
+import Paragraph from '@tiptap/extension-paragraph';
 import Table from '@tiptap/extension-table';
 import TableCell from '@tiptap/extension-table-cell';
 import TableHeader from '@tiptap/extension-table-header';
@@ -95,8 +96,29 @@ export function createEditorExtensions({
       codeBlock: false,
       code: false,
       gapcursor: false,
+      paragraph: false,
       heading: {
         levels: [1, 2, 3, 4, 5, 6],
+      },
+    }),
+    Paragraph.extend({
+      renderHTML({ node, HTMLAttributes }) {
+        const hasBlockMath = node.content.content.some(
+          (child) =>
+            child.type.name === 'inlineMath' && child.attrs?.display === 'yes',
+        );
+        if (hasBlockMath) {
+          return [
+            'p',
+            mergeAttributes(
+              { class: 'math-block-paragraph' },
+              this.options.HTMLAttributes,
+              HTMLAttributes,
+            ),
+            0,
+          ];
+        }
+        return ['p', mergeAttributes(this.options.HTMLAttributes, HTMLAttributes), 0];
       },
     }),
     Code.extend({

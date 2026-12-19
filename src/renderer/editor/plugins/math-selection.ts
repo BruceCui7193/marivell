@@ -65,9 +65,23 @@ export const MathFocusDecoration = Extension.create({
               }
             } catch {}
 
-            return DecorationSet.create(state.doc, [
+            const decorations = [
               Decoration.node(pos, pos + node.nodeSize, { class: 'is-editing' }),
-            ]);
+            ];
+            if (node.attrs?.display === 'yes') {
+              const $pos = state.doc.resolve(pos);
+              if ($pos.depth >= 1 && $pos.parent.type.name === 'paragraph') {
+                decorations.push(
+                  Decoration.node(
+                    $pos.before($pos.depth),
+                    $pos.after($pos.depth),
+                    { class: 'is-editing-math-block' },
+                  ),
+                );
+              }
+            }
+
+            return DecorationSet.create(state.doc, decorations);
           },
         },
       }),

@@ -1,6 +1,9 @@
 import type { EditorView } from '@tiptap/pm/view';
-import { forceActivateById } from './activation-controller';
-import { hydrateTargetRange } from './activation-controller';
+import {
+  forceActivateById,
+  hydrateTargetRange,
+  isVirtualNodeActive,
+} from './activation-controller';
 import { hydrateInlineMathGroupsAroundPosition } from './inline-math-group-registry';
 
 export interface CoordinateEditor {
@@ -16,7 +19,7 @@ function getElementFromDomPosition(node: Node): Element | null {
   return candidate instanceof Element ? candidate : null;
 }
 
-export function forceActivateAtPosition(editor: CoordinateEditor, pos: number): void {
+export function forceActivateAtPosition(editor: CoordinateEditor, pos: number): boolean {
   try {
     const domPosition = editor.view.domAtPos(pos);
     let element = getElementFromDomPosition(domPosition.node);
@@ -24,14 +27,18 @@ export function forceActivateAtPosition(editor: CoordinateEditor, pos: number): 
     while (element) {
       const id = element.getAttribute('data-virtual-node-id');
       if (id) {
-        forceActivateById(id);
-        return;
+        if (!isVirtualNodeActive(id)) {
+          forceActivateById(id);
+          return true;
+        }
+        return false;
       }
       element = element.parentElement;
     }
   } catch {
     // Coordinate activation is a best-effort pre-activation step.
   }
+  return false;
 }
 
 export function forceActivateAtCoords(editor: CoordinateEditor, left: number, top: number): void {
@@ -61,7 +68,10 @@ export function posAtCoords(editor: CoordinateEditor, left: number, top: number)
       return null;
     }
 
-    forceActivateAtPosition(editor, initial.pos);
+    const activated = forceActivateAtPosition(editor, initial.pos);
+    if (!activated) {
+      return initial;
+    }
     return editor.view.posAtCoords({ left, top });
   } catch {
     return null;

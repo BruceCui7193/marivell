@@ -50,8 +50,10 @@ import { buildBlockModelFromEditor } from '../editor/block-model';
 import {
   captureSourceScrollAnchor,
   captureVisualScrollAnchor,
+  getSafeViewportProbeCoords,
   restoreSourceScrollAnchor,
   restoreVisualScrollAnchor,
+  setEditorChromeInsets,
   type ScrollAnchor,
   type SourceScrollAnchor,
 } from '../editor/scroll-anchor';
@@ -1232,6 +1234,7 @@ export default function EditorShell({
   const isMobileLayout = useIsMobileLayout();
   const prevMobileLayoutRef = useRef(isMobileLayout);
   const contextMenuIdRef = useRef(0);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [toolbarVisible, setToolbarVisible] = useState(() => {
     return window.localStorage.getItem('markdown-editor-toolbar') !== 'hidden';
   });
@@ -1254,15 +1257,61 @@ export default function EditorShell({
     if (isMobileLayout) {
       root.style.removeProperty('--desktop-toolbar-height');
       root.style.removeProperty('--desktop-statusbar-height');
-      return;
+      const syncMobileChromeInsets = () => {
+        const headerEl = window.document.querySelector<HTMLElement>('.mobile-header');
+        const formatBarEl = window.document.querySelector<HTMLElement>('.mobile-format-bar');
+        const latexBarEl = window.document.querySelector<HTMLElement>('.mobile-latex-bar');
+        const top = headerEl ? Math.round(headerEl.getBoundingClientRect().height) : 0;
+        const bottom =
+          (formatBarEl ? Math.round(formatBarEl.getBoundingClientRect().height) : 0) +
+          (latexBarEl ? Math.round(latexBarEl.getBoundingClientRect().height) : 0);
+        setEditorChromeInsets({ top, bottom, left: 0 });
+      };
+
+      let rafId: number | null = null;
+      const scheduleSync = () => {
+        if (rafId !== null) {
+          return;
+        }
+        if (typeof window.requestAnimationFrame !== 'function') {
+          syncMobileChromeInsets();
+          return;
+        }
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          syncMobileChromeInsets();
+        });
+      };
+
+      syncMobileChromeInsets();
+      const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSync) : null;
+      for (const selector of ['.mobile-header', '.mobile-format-bar', '.mobile-latex-bar']) {
+        const element = window.document.querySelector<HTMLElement>(selector);
+        if (element) {
+          ro?.observe(element);
+        }
+      }
+      window.addEventListener('resize', scheduleSync);
+      return () => {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+        }
+        ro?.disconnect();
+        window.removeEventListener('resize', scheduleSync);
+      };
     }
 
     const syncChromeHeights = () => {
       const toolbarEl = window.document.querySelector<HTMLElement>('.toolbar');
       const statusEl = window.document.querySelector<HTMLElement>('.status-bar');
+      const searchEl = window.document.querySelector<HTMLElement>('.search-panel');
+      const sidebarEl = window.document.querySelector<HTMLElement>('.sidebar');
       const nextToolbarHeight =
         toolbarVisible && toolbarEl ? Math.round(toolbarEl.getBoundingClientRect().height) : 0;
       const nextStatusHeight = statusEl ? Math.round(statusEl.getBoundingClientRect().height) : 0;
+      const nextSearchHeight = searchEl ? Math.round(searchEl.getBoundingClientRect().height) : 0;
+      const nextSidebarWidth =
+        sidebarVisible && sidebarEl ? Math.round(sidebarEl.getBoundingClientRect().width) : 0;
       const prevToolbar = root.style.getPropertyValue('--desktop-toolbar-height');
       const prevStatus = root.style.getPropertyValue('--desktop-statusbar-height');
       const toolbarVal = `${nextToolbarHeight}px`;
@@ -1273,14 +1322,23 @@ export default function EditorShell({
       if (prevStatus !== statusVal) {
         root.style.setProperty('--desktop-statusbar-height', statusVal);
       }
+      setEditorChromeInsets({
+        top: nextToolbarHeight + nextSearchHeight,
+        bottom: nextStatusHeight,
+        left: nextSidebarWidth,
+      });
       if (prevToolbar !== toolbarVal || prevStatus !== statusVal) {
-        window.dispatchEvent(new Event('marivell:chrome-height-change'));
+        window.dispatchEvent(new window.Event('marivell:chrome-height-change'));
       }
     };
 
     let rafId: number | null = null;
     const scheduleSync = () => {
       if (rafId !== null) {
+        return;
+      }
+      if (typeof window.requestAnimationFrame !== 'function') {
+        syncChromeHeights();
         return;
       }
       rafId = window.requestAnimationFrame(() => {
@@ -1291,11 +1349,11 @@ export default function EditorShell({
 
     syncChromeHeights();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSync) : null;
-    const toolbarEl = window.document.querySelector<HTMLElement>('.toolbar');
-    const statusEl = window.document.querySelector<HTMLElement>('.status-bar');
-    if (ro) {
-      if (toolbarEl) ro.observe(toolbarEl);
-      if (statusEl) ro.observe(statusEl);
+    for (const selector of ['.toolbar', '.status-bar', '.search-panel', '.sidebar']) {
+      const element = window.document.querySelector<HTMLElement>(selector);
+      if (element) {
+        ro?.observe(element);
+      }
     }
     window.addEventListener('resize', scheduleSync);
     return () => {
@@ -1305,7 +1363,7 @@ export default function EditorShell({
       ro?.disconnect();
       window.removeEventListener('resize', scheduleSync);
     };
-  }, [isMobileLayout, toolbarVisible]);
+  }, [isMobileLayout, searchOpen, sidebarVisible, toolbarVisible]);
   const [sidebarTab, setSidebarTab] = useState<'files' | 'outline'>('files');
   const [sourceMode, setSourceMode] = useState(() => {
     return window.localStorage.getItem('markdown-editor-source-mode') === 'true';
@@ -1321,7 +1379,6 @@ export default function EditorShell({
   const searchPanelOpenRef = useRef(false);
   const searchAutoRevealSignatureRef = useRef('');
   const [outline, setOutline] = useState<OutlineItem[]>(() => extractOutline(document.markdown));
-  const [searchOpen, setSearchOpen] = useState(false);
   const [searchReplaceVisible, setSearchReplaceVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchReplacement, setSearchReplacement] = useState('');
@@ -1915,7 +1972,7 @@ export default function EditorShell({
     shouldRerenderOnTransaction: false,
     editorProps,
     onCreate: ({ editor: nextEditor }) => {
-      const canonicalMarkdown = serializeMarkdown(nextEditor.getJSON());
+      const canonicalMarkdown = documentMarkdownRef.current;
       const stats = calculateDocumentStats(getEditorPlainText(nextEditor));
       setLiveStats(stats);
       setLiveDirty(false);
@@ -2611,11 +2668,8 @@ export default function EditorShell({
         if (frameRect.width <= 0 || frameRect.height <= 0) {
           return null;
         }
-        const point = posAtCoords(
-          editorForAnchor,
-          frameRect.left + frameRect.width * 0.2,
-          frameRect.top + 8,
-        );
+        const probe = getSafeViewportProbeCoords(frameRect, 'top', 12);
+        const point = posAtCoords(editorForAnchor, probe.left, probe.top);
         if (!point) {
           return null;
         }
@@ -2641,8 +2695,6 @@ export default function EditorShell({
       if (rect.height <= 0) {
         return null;
       }
-      const centerX = rect.left + rect.width / 2;
-      const centerY = rect.top + rect.height / 2;
       const docSize = currentEditor.state.doc.content.size;
       const fallbackRadius = () =>
         Math.max(
@@ -2652,7 +2704,8 @@ export default function EditorShell({
           ),
         );
       try {
-        const center = posAtCoords(currentEditor, centerX, centerY);
+        const probe = getSafeViewportProbeCoords(rect, 'center', 12);
+        const center = posAtCoords(currentEditor, probe.left, probe.top);
         if (center) {
           preciseCenterCount += 1;
           return { pos: center.pos, radius: fallbackRadius() };
@@ -2755,11 +2808,8 @@ export default function EditorShell({
       if (anchor === null) {
         try {
           const frameRect = frame.getBoundingClientRect();
-          const point = posAtCoords(
-            currentEditor,
-            frameRect.left + frameRect.width / 2,
-            frameRect.bottom - Math.min(24, frameRect.height / 2),
-          );
+          const probe = getSafeViewportProbeCoords(frameRect, 'bottom', 16);
+          const point = posAtCoords(currentEditor, probe.left, probe.top);
           const coords = point ? coordsAtPos(currentEditor, point.pos) : null;
           if (
             point &&
@@ -4124,22 +4174,13 @@ export default function EditorShell({
             if (currentEditor) {
               try {
                 const rect = currentFrame.getBoundingClientRect();
-                const coords = posAtCoords(
-                  currentEditor,
-                  rect.left + rect.width / 2,
-                  rect.top + rect.height / 2,
-                );
+                const centerProbe = getSafeViewportProbeCoords(rect, 'center', 12);
+                const topProbe = getSafeViewportProbeCoords(rect, 'top', 12);
+                const bottomProbe = getSafeViewportProbeCoords(rect, 'bottom', 12);
+                const coords = posAtCoords(currentEditor, centerProbe.left, centerProbe.top);
                 centerPosition = coords?.pos;
-                const topCoords = posAtCoords(
-                  currentEditor,
-                  rect.left + rect.width / 2,
-                  rect.top + 1,
-                );
-                const bottomCoords = posAtCoords(
-                  currentEditor,
-                  rect.left + rect.width / 2,
-                  rect.bottom - 1,
-                );
+                const topCoords = posAtCoords(currentEditor, topProbe.left, topProbe.top);
+                const bottomCoords = posAtCoords(currentEditor, bottomProbe.left, bottomProbe.top);
                 if (topCoords && bottomCoords) {
                   positionRadius = Math.max(
                     1,
@@ -4723,10 +4764,12 @@ export default function EditorShell({
       profileModeSwitchPhase('visual-reactivate-position-map', () => {
         try {
           const rect = frame.getBoundingClientRect();
-          const centerX = rect.left + rect.width / 2;
-          const center = posAtCoords(editor, centerX, rect.top + rect.height / 2);
-          const top = posAtCoords(editor, centerX, rect.top + 1);
-          const bottom = posAtCoords(editor, centerX, rect.bottom - 1);
+          const centerProbe = getSafeViewportProbeCoords(rect, 'center', 12);
+          const topProbe = getSafeViewportProbeCoords(rect, 'top', 12);
+          const bottomProbe = getSafeViewportProbeCoords(rect, 'bottom', 12);
+          const center = posAtCoords(editor, centerProbe.left, centerProbe.top);
+          const top = posAtCoords(editor, topProbe.left, topProbe.top);
+          const bottom = posAtCoords(editor, bottomProbe.left, bottomProbe.top);
           if (center && top && bottom && rect.height > 0) {
             centerPosition = center.pos;
             positionRadius = Math.max(
@@ -5660,7 +5703,12 @@ export default function EditorShell({
         input.focus();
       }
       input.setSelectionRange(safeStart, safeEnd);
-      const targetTop = Math.max(0, 28 + lineIndex * 23.8 - input.clientHeight * 0.25);
+      const computedLineHeight = Number.parseFloat(window.getComputedStyle(input).lineHeight);
+      const lineHeight =
+        Number.isFinite(computedLineHeight) && computedLineHeight > 0
+          ? computedLineHeight
+          : 23.8;
+      const targetTop = Math.max(0, 28 + lineIndex * lineHeight - input.clientHeight * 0.25);
       const maxScroll = Math.max(input.scrollHeight - input.clientHeight, 0);
       input.scrollTop = Math.min(maxScroll, targetTop);
     });

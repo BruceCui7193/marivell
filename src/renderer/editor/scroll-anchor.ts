@@ -2,6 +2,74 @@ import { endFunctionTimer, startFunctionTimer } from './virtualization/function-
 import type { Editor } from '@tiptap/core';
 import { coordsAtPos, posAtCoords } from './virtualization/coordinate-service';
 
+export interface EditorChromeInsets {
+  top: number;
+  bottom: number;
+  left: number;
+}
+
+const editorChromeInsets: EditorChromeInsets = { top: 0, bottom: 0, left: 0 };
+
+function sanitizeChromeInset(value: number | undefined): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+export function setEditorChromeInsets(insets: Partial<EditorChromeInsets>): void {
+  const top = sanitizeChromeInset(insets.top);
+  const bottom = sanitizeChromeInset(insets.bottom);
+  const left = sanitizeChromeInset(insets.left);
+  if (top !== undefined) {
+    editorChromeInsets.top = top;
+  }
+  if (bottom !== undefined) {
+    editorChromeInsets.bottom = bottom;
+  }
+  if (left !== undefined) {
+    editorChromeInsets.left = left;
+  }
+}
+
+export function getEditorChromeInsets(): Readonly<EditorChromeInsets> {
+  return editorChromeInsets;
+}
+
+export function getSafeViewportProbeCoords(
+  frameRect: DOMRect,
+  edge: 'top' | 'bottom' | 'center',
+  padding = 12,
+): { left: number; top: number } {
+  const topInset = Math.min(
+    editorChromeInsets.top + padding,
+    Math.max(frameRect.height * 0.45, 1),
+  );
+  const bottomInset = Math.min(
+    editorChromeInsets.bottom + padding,
+    Math.max(frameRect.height * 0.45, 1),
+  );
+  const safeTop = frameRect.top + topInset;
+  const safeBottom = frameRect.bottom - bottomInset;
+  const rawLeft = Math.max(
+    frameRect.left + frameRect.width * 0.5,
+    frameRect.left + editorChromeInsets.left + 32,
+  );
+  const safeLeft = Math.min(
+    frameRect.right - Math.min(24, frameRect.width * 0.1),
+    Math.max(frameRect.left + 8, rawLeft),
+  );
+  return {
+    left: safeLeft,
+    top:
+      edge === 'top'
+        ? safeTop
+        : edge === 'bottom'
+          ? safeBottom
+          : (safeTop + safeBottom) / 2,
+  };
+}
+
 export interface ScrollAnchor {
   pmPos: number;
   offsetTop: number;
@@ -18,11 +86,8 @@ export function captureVisualScrollAnchor(frame: HTMLElement, editor: Editor): S
       return null;
     }
 
-    const point = posAtCoords(
-      editor,
-      frameRect.left + frameRect.width / 2,
-      frameRect.top + Math.min(12, frameRect.height),
-    );
+    const probe = getSafeViewportProbeCoords(frameRect, 'top', 12);
+    const point = posAtCoords(editor, probe.left, probe.top);
     if (!point) {
       return null;
     }

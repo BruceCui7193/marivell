@@ -72,6 +72,11 @@ function isMobileVirtualizationMode(): boolean {
 const virtualNodes = new Map<string, VirtualNodeRegistration>();
 const virtualNodesByPositionDirty = new Set<string>();
 let virtualNodeElements = new WeakMap<HTMLElement, string>();
+
+export function isVirtualNodeActive(id: string): boolean {
+  return virtualNodes.get(id)?.active === true;
+}
+
 interface PendingActivation {
   activate: () => void;
   isActive: () => boolean;

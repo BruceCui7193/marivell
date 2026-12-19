@@ -54,7 +54,13 @@ export const EditableImage = Image.extend<EditableImageOptions>({
           sync(editorView);
 
           return {
-            update(view: EditorView) {
+            update(view: EditorView, prevState) {
+              if (
+                view.state.selection.eq(prevState.selection) &&
+                view.state.doc.eq(prevState.doc)
+              ) {
+                return;
+              }
               sync(view);
             },
             destroy() {

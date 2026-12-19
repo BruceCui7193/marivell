@@ -771,20 +771,20 @@ section('liquid glass configuration');
     GLASS_EFFECT_OPTIONS.some((option) => option.id === 'liquid'),
   );
   assert(
-    'liquid glass uses stronger blur than the upstream default',
-    LIQUID_GLASS_CONFIG.blurAmount >= 5,
+    'liquid glass keeps blur subtle for clear refraction',
+    LIQUID_GLASS_CONFIG.blurAmount > 0 && LIQUID_GLASS_CONFIG.blurAmount <= 3,
   );
   assert(
-    'liquid glass uses thicker glass than the upstream default',
-    LIQUID_GLASS_CONFIG.glassThickness >= 150,
+    'liquid glass has substantial optical thickness for edge refraction',
+    LIQUID_GLASS_CONFIG.glassThickness >= 80 && LIQUID_GLASS_CONFIG.refractiveIndex >= 1.5,
   );
   assert(
     'liquid glass keeps enough map resolution for larger surfaces',
     LIQUID_GLASS_CONFIG.maxMapSize >= 512,
   );
   assert(
-    'liquid glass edge highlights are strong enough to distinguish from frosted glass',
-    LIQUID_GLASS_CONFIG.specularOpacity >= 0.6,
+    'liquid glass specular edge highlight stays subtle and balanced',
+    LIQUID_GLASS_CONFIG.specularOpacity >= 0.25 && LIQUID_GLASS_CONFIG.specularOpacity <= 0.65,
   );
   const requiredSurfaces = [
     '.toolbar',

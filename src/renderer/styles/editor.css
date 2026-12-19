@@ -3089,20 +3089,20 @@
 /* Keep display math \tag in flex flow so tags never overlap formula terms on
    desktop or mobile, while short equations stay dead-centered and tags stay
    flush right. */
-.math-block-node .katex-display > .katex > .katex-html:has(> .tag) {
+.math-block-node.has-math-tag .katex-display > .katex > .katex-html {
   display: flex;
   align-items: baseline;
   width: max-content;
   min-width: 100%;
 }
 
-.math-block-node .katex-display > .katex > .katex-html:has(> .tag)::before {
+.math-block-node.has-math-tag .katex-display > .katex > .katex-html::before {
   content: "";
   flex: 1 0 0;
   min-width: 0;
 }
 
-.math-block-node .katex-display > .katex > .katex-html:has(> .tag) > :not(.tag) {
+.math-block-node.has-math-tag .katex-display > .katex > .katex-html > :not(.tag) {
   flex: 0 0 auto;
 }
 
@@ -3154,22 +3154,22 @@
   margin-bottom: 0;
 }
 
-.editor-surface p:has(> .math-block-node:not(.is-editing)) {
+.editor-surface p.math-block-paragraph:not(.is-editing-math-block) {
   margin-top: 0;
   /* A structural newline is a normal paragraph break, not an extra blank
      line and not a hard-zero gap. */
   margin-bottom: 0.9rem;
 }
 
-.editor-surface p:has(> .math-block-node) > .ProseMirror-trailingBreak {
+.editor-surface p.math-block-paragraph > .ProseMirror-trailingBreak {
   display: none;
 }
 
-.editor-surface p:has(> .math-block-node.is-editing) {
+.editor-surface p.math-block-paragraph.is-editing-math-block {
   margin: 0.55em 0;
 }
 
-.editor-surface p:has(> .math-block-node:not(.is-editing)) + p {
+.editor-surface p.math-block-paragraph:not(.is-editing-math-block) + p {
   margin-top: 0;
 }
 
@@ -5567,7 +5567,7 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, #fdba74 26%, transparent);
 }
 
-.app-shell:has(.editor-frame.is-source) .status-bar__mode {
+.status-bar__mode.is-source {
   background-color: color-mix(in srgb, var(--ui-accent) 26%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-accent) 32%, transparent);
 }

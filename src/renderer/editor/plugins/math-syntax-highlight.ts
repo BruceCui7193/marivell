@@ -3,6 +3,7 @@ import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { getSafeViewportProbeCoords } from '../scroll-anchor';
 
 interface Token {
   from: number;
@@ -696,15 +697,10 @@ export const MathSyntaxHighlight = Extension.create({
             }
 
             try {
-              const left = rect.left + rect.width / 2;
-              const top = view.posAtCoords({
-                left,
-                top: rect.top + Math.min(96, rect.height * 0.12),
-              });
-              const bottom = view.posAtCoords({
-                left,
-                top: rect.top + rect.height - Math.min(64, rect.height * 0.1),
-              });
+              const topProbe = getSafeViewportProbeCoords(rect, 'top', 16);
+              const bottomProbe = getSafeViewportProbeCoords(rect, 'bottom', 16);
+              const top = view.posAtCoords(topProbe);
+              const bottom = view.posAtCoords(bottomProbe);
               if (!top || !bottom) {
                 endFunctionTimer('MathSyntaxHighlight.updateViewport');
                 return 'retry';
