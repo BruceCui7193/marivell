@@ -1347,7 +1347,12 @@ console.log('\n## visual render interaction matrix');
         ),
       ),
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (container.querySelector('.code-block-node')?.getAttribute('data-virtual-node-id') !== null) {
+        break;
+      }
+    }
 
     const blockNode = container.querySelector('.code-block-node');
     const preNode = container.querySelector('.code-block-node__pre');
@@ -1418,7 +1423,12 @@ console.log('\n## visual render interaction matrix');
     } catch {
       threw = true;
     }
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (container.querySelector('.code-block-node')?.getAttribute('data-virtual-node-id') !== null) {
+        break;
+      }
+    }
 
     const blockNode = container.querySelector('.code-block-node');
     const preNode = container.querySelector('.code-block-node__pre');
