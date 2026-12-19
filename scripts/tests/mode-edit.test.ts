@@ -470,6 +470,14 @@ for (const fixture of editorShellFixtures) {
       !shell.dirty && shell.emitted === fixture.source,
       `dirty=${shell.dirty} emitted=${JSON.stringify(shell.emitted)}`,
     );
+    if (fixture.source.trim().length > 0) {
+      const renderedText = shell.container.querySelector('.ProseMirror')?.textContent ?? '';
+      assert(
+        `${fixture.name}: visual editor rendered non-empty content`,
+        shell.editor.state.doc.content.size > 2 && renderedText.trim().length > 0,
+        `docSize=${shell.editor.state.doc.content.size} renderedText=${JSON.stringify(renderedText)}`,
+      );
+    }
 
     for (let round = 0; round < 4; round += 1) {
       await shell.toggle();

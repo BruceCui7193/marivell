@@ -1972,7 +1972,12 @@ export default function EditorShell({
     shouldRerenderOnTransaction: false,
     editorProps,
     onCreate: ({ editor: nextEditor }) => {
-      const canonicalMarkdown = documentMarkdownRef.current;
+      const alreadyLoaded =
+        lastEmittedMarkdownRef.current !== '' &&
+        lastEmittedMarkdownRef.current === documentMarkdownRef.current;
+      const canonicalMarkdown = alreadyLoaded
+        ? lastEmittedMarkdownRef.current
+        : serializeMarkdown(nextEditor.getJSON());
       const stats = calculateDocumentStats(getEditorPlainText(nextEditor));
       setLiveStats(stats);
       setLiveDirty(false);
