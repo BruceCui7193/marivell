@@ -619,7 +619,7 @@
   top: calc(100% - 1px);
   left: 10px;
   right: 10px;
-  z-index: 25;
+  z-index: 45;
   isolation: isolate;
   will-change: transform, opacity;
   padding: 8px;
@@ -821,7 +821,7 @@
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
-  z-index: 28;
+  z-index: 200;
   display: grid;
   gap: 6px;
   min-width: 170px;
@@ -936,7 +936,7 @@
   position: fixed;
   top: auto;
   left: auto;
-  z-index: 28;
+  z-index: 200;
   contain: paint;
   min-width: 220px;
   max-width: min(300px, calc(100vw - 16px));
@@ -1073,7 +1073,7 @@
   position: absolute;
   top: calc(100% + 10px);
   right: 12px;
-  z-index: 30;
+  z-index: 200;
   contain: paint;
   display: grid;
   gap: 14px;
@@ -3731,6 +3731,7 @@
 .status-bar::before,
 .theme-panel::before,
 .image-action-menu::before,
+.settings-dialog::before,
 .app-dialog::before {
   content: '';
   position: absolute;
@@ -3758,6 +3759,7 @@
 .status-bar > *,
 .theme-panel > *,
 .image-action-menu > *,
+.settings-dialog > *,
 .app-dialog > * {
   position: relative;
   z-index: 1;
@@ -3899,6 +3901,7 @@
 .toolbar-submenu,
 .theme-panel,
 .image-action-menu,
+.settings-dialog,
 .app-dialog {
   background-color: color-mix(in srgb, var(--ui-accent) 4%, var(--glass-fill));
 }
@@ -3911,6 +3914,7 @@
 .status-bar::after,
 .theme-panel::after,
 .image-action-menu::after,
+.settings-dialog::after,
 .app-dialog::after {
   content: "";
   position: absolute;
@@ -4000,14 +4004,20 @@
 }
 
 
-/* Liquid glass renders through a real optical refraction layer + crisp 1px GPU Fresnel rim. */
+/* Liquid glass renders through a real optical refraction layer + crisp 1px GPU Fresnel rim.
+   Boost secondary text contrast + add an imperceptible optical text halo inside liquid-glass
+   surfaces so small grey labels stay sharp without making the glass itself milky. */
 :root[data-glass-effect='liquid'] [data-liquid-glass] {
+  --ui-text-soft: color-mix(in srgb, var(--ui-text) 78%, transparent);
   border-color: color-mix(in srgb, rgba(255, 255, 255, 0.65) 55%, var(--ui-border));
   background-color: transparent;
   background-image: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   isolation: isolate;
+  text-shadow:
+    0 0 8px rgba(255, 255, 255, 0.82),
+    0 1px 0 rgba(255, 255, 255, 0.45);
   box-shadow:
     var(--liquid-glass-outer-shadow, var(--glass-shadow)),
     inset 0 1px 0 rgba(255, 255, 255, calc(0.45 + var(--liquid-glass-specular, 0.42) * 0.45)),
@@ -4015,11 +4025,25 @@
 }
 
 :root[data-theme='dark'][data-glass-effect='liquid'] [data-liquid-glass] {
+  --ui-text-soft: color-mix(in srgb, var(--ui-text) 80%, transparent);
   border-color: rgba(255, 255, 255, calc(0.08 + var(--liquid-glass-specular, 0.42) * 0.16));
+  text-shadow:
+    0 1px 6px rgba(6, 10, 18, 0.72),
+    0 0 1px rgba(6, 10, 18, 0.45);
   box-shadow:
     var(--liquid-glass-outer-shadow, var(--glass-shadow)),
     inset 0 1px 0 rgba(255, 255, 255, calc(0.14 + var(--liquid-glass-specular, 0.42) * 0.24)),
     inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+
+:root[data-glass-effect='liquid'] [data-liquid-glass] :is(
+  .app-dialog__button.is-primary,
+  .app-dialog__button.is-danger,
+  .settings-language-card__badge,
+  input,
+  textarea
+) {
+  text-shadow: none;
 }
 
 :root[data-glass-effect='liquid'] [data-liquid-glass]::before {
@@ -4071,8 +4095,9 @@
   );
 }
 
-/* Modal sheets, dialogs, sidebar, and popovers stay distinctly clearer & more liquid than
- * frosted glass (78% + 22px blur) while keeping text effortless to read over documents. */
+/* Edge-clear, center-legible liquid glass for dialogs, sidebar, sheets, and menus:
+ * rim stays just as clear & refractive as the top/bottom bars (~0.29-0.38), while the
+ * text-bearing interior adds a gentle luminous cushion (~0.48) without looking frosted. */
 :root[data-glass-effect='liquid'] :is(
   .context-menu,
   .toolbar-menu,
@@ -4088,21 +4113,19 @@
   .app-dialog,
   .settings-dialog
 )[data-liquid-glass]::before {
-  background-image: linear-gradient(
-    160deg,
-    rgba(255, 255, 255, 0.62) 0%,
-    rgba(255, 255, 255, 0.5) 52%,
-    rgba(255, 255, 255, 0.56) 100%
-  );
-}
-
-:root[data-glass-effect='liquid'] .sidebar[data-liquid-glass]::before {
-  background-image: linear-gradient(
-    160deg,
-    rgba(255, 255, 255, 0.72) 0%,
-    rgba(255, 255, 255, 0.62) 52%,
-    rgba(255, 255, 255, 0.66) 100%
-  );
+  background-image:
+    radial-gradient(
+      ellipse 86% 80% at 50% 50%,
+      rgba(255, 255, 255, 0.46) 0%,
+      rgba(255, 255, 255, 0.36) 60%,
+      rgba(255, 255, 255, 0.22) 100%
+    ),
+    linear-gradient(
+      160deg,
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.08) 52%,
+      rgba(255, 255, 255, 0.14) 100%
+    );
 }
 
 :root[data-theme='dark'][data-glass-effect='liquid'] [data-liquid-glass]::before {
@@ -4129,21 +4152,31 @@
   .app-dialog,
   .settings-dialog
 )[data-liquid-glass]::before {
-  background-image: linear-gradient(
-    160deg,
-    rgba(24, 34, 48, 0.64) 0%,
-    rgba(16, 23, 35, 0.54) 55%,
-    rgba(20, 29, 43, 0.6) 100%
-  );
+  background-image:
+    radial-gradient(
+      ellipse 84% 78% at 50% 50%,
+      rgba(18, 26, 39, 0.46) 0%,
+      rgba(16, 23, 35, 0.36) 58%,
+      rgba(16, 23, 35, 0.2) 100%
+    ),
+    linear-gradient(
+      160deg,
+      rgba(32, 44, 64, 0.24) 0%,
+      rgba(18, 25, 38, 0.1) 55%,
+      rgba(24, 34, 50, 0.16) 100%
+    );
 }
 
-:root[data-theme='dark'][data-glass-effect='liquid'] .sidebar[data-liquid-glass]::before {
-  background-image: linear-gradient(
-    160deg,
-    rgba(24, 34, 48, 0.74) 0%,
-    rgba(16, 23, 35, 0.64) 55%,
-    rgba(20, 29, 43, 0.68) 100%
-  );
+/* Inner soft pill backing inside clear liquid sidebar (mirrors .toolbar__group) so
+   file names, paths, and dates stay crisp over scrolling text or images. */
+:root[data-glass-effect='liquid'] .sidebar[data-liquid-glass] .file-item:not(:hover):not(.is-active) {
+  background: color-mix(in srgb, var(--ui-bg-strong) 34%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-border) 48%, transparent);
+}
+
+:root[data-theme='dark'][data-glass-effect='liquid'] .sidebar[data-liquid-glass] .file-item:not(:hover):not(.is-active) {
+  background: color-mix(in srgb, var(--ui-bg-strong) 40%, transparent);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
 }
 
 /* Razor-sharp 1px directional Fresnel specular rim (zero blurry bitmap white border). */
@@ -4184,7 +4217,7 @@
   );
 }
 
-:root[data-glass-effect='liquid'] .app-dialog-overlay {
+:root[data-glass-effect='liquid'] :is(.app-dialog-overlay, .settings-dialog-overlay) {
   will-change: auto;
 }
 
@@ -4280,9 +4313,9 @@
   will-change: transform, opacity;
   width: min(400px, calc(100vw - 32px));
   padding: 18px;
+  border: 1px solid var(--glass-border, var(--ui-border));
   border-radius: 18px;
   color: var(--ui-text);
-  animation: contextMenuIn var(--motion-duration-rich) var(--motion-ease-spring);
 }
 
 .app-dialog__title {
@@ -4401,24 +4434,15 @@
   z-index: 2;
   isolation: isolate;
   contain: paint;
+  will-change: transform, opacity;
   width: min(760px, calc(100vw - 32px));
   height: min(620px, calc(100vh - 48px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--ui-border) 90%, transparent);
+  border: 1px solid var(--glass-border, var(--ui-border));
   border-radius: 18px;
   color: var(--ui-text);
-  background-color: var(--glass-fill);
-  background-image:
-    linear-gradient(135deg, color-mix(in srgb, var(--ui-accent) 6%, transparent), transparent 52%),
-    linear-gradient(315deg, color-mix(in srgb, var(--ui-accent) 3%, transparent), transparent 66%),
-    linear-gradient(180deg, color-mix(in srgb, var(--ui-bg-strong) 12%, transparent), transparent 40%);
-  -webkit-backdrop-filter: var(--glass-backdrop);
-  backdrop-filter: var(--glass-backdrop);
-  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
-  will-change: transform, opacity;
-  animation: contextMenuIn var(--motion-duration-rich) var(--motion-ease-spring);
 }
 
 .settings-dialog__header {
@@ -5324,24 +5348,13 @@
   -webkit-touch-callout: default;
 }
 
-/* Dialogs: two-frame transition prevents first-open animation drops */
+/* Dialog overlays stay transparent with no backdrop-filter so dialogs can
+   sample and optically refract the crisp app behind them without a Backdrop Root. */
 .app-dialog-overlay,
 .settings-dialog-overlay {
-  background-color: rgba(15, 23, 42, 0.11);
-  -webkit-backdrop-filter: blur(1.5px);
-  backdrop-filter: blur(1.5px);
-  opacity: 1;
-  transition: opacity var(--ui-motion-base) var(--ui-motion-ease);
-}
-
-.app-dialog-overlay.is-entering,
-.settings-dialog-overlay.is-entering {
-  opacity: 0;
-}
-
-:root[data-theme='dark'] .app-dialog-overlay,
-:root[data-theme='dark'] .settings-dialog-overlay {
-  background-color: rgba(0, 0, 0, 0.42);
+  background-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .app-dialog,

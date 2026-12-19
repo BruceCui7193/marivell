@@ -194,6 +194,19 @@ async function main() {
       'settings overlay keeps backdrop sampling during entrance animation',
       !/\.settings-dialog-overlay\s*\{[^}]*animation:\s*overlayIn/.test(css),
     );
+    assert(
+      'dialog and settings overlays do not blur the backdrop (prevents breaking liquid glass Backdrop Root)',
+      !/\.app-dialog-overlay,\s*\.settings-dialog-overlay\s*\{[^}]*backdrop-filter:\s*blur/.test(css),
+    );
+    const sidebarZ = Number(css.match(/\.sidebar\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 0);
+    const toolbarZ = Number(css.match(/\.toolbar\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 0);
+    const menuZ = Number(css.match(/\.toolbar-menu\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 0);
+    const submenuZ = Number(css.match(/\.toolbar-submenu\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 0);
+    const themePanelZ = Number(css.match(/\.theme-panel\s*\{[^}]*z-index:\s*(\d+)/)?.[1] ?? 0);
+    assert(
+      'portaled toolbar dropdowns stack above sidebar and toolbar',
+      menuZ > sidebarZ && menuZ > toolbarZ && submenuZ > sidebarZ && submenuZ > toolbarZ && themePanelZ > sidebarZ && themePanelZ > toolbarZ,
+    );
   }
 
   console.log(`\n${'='.repeat(48)}`);

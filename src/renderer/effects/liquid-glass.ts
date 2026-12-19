@@ -392,11 +392,11 @@ function buildFilterMarkup(
 ): string {
   const config = LIQUID_GLASS_CONFIG;
   const baseBlur = Math.max(0.2, Math.min(config.blurAmount, 12));
-  // Dense text panels (sidebar, settings, sheets, menus) sit directly over document text:
-  // a gentle optical blur floor prevents background letters from tangling with foreground
-  // labels while staying far clearer & more refractive than Frosted Glass.
+  // Keep all liquid-glass panels optically unified with the crisp top/bottom chrome
+  // (low blur so edge refraction stays glassy rather than frosted), relying on subtle
+  // center tinting + boosted foreground contrast/halo for small-text legibility.
   const safeBlur = isReadablePanel
-    ? Math.max(baseBlur, isSidebar ? 5.6 : 3.8)
+    ? Math.max(baseBlur, isSidebar ? 2.0 : 1.65)
     : baseBlur;
   const minSide = Math.min(width, height);
   const safeScale = Math.min(assets.scale, Math.max(14, minSide * 0.46), 54);
