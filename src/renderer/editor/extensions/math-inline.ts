@@ -74,9 +74,100 @@ interface BlockMathPlaceholderView {
   styleKey: string | null;
 }
 
+interface MathOverflowEntry {
+  isBlock: boolean;
+  dom: HTMLElement;
+  previewDOM: HTMLElement;
+  isActive: () => boolean;
+}
+
 const blockMathPlaceholderViews = new Set<BlockMathPlaceholderView>();
-const activeMathOverflowSyncCallbacks = new Set<() => void>();
-let mathOverflowResizeScheduled = false;
+const activeMathOverflowEntries = new Set<MathOverflowEntry>();
+const pendingMathOverflowEntries = new Set<MathOverflowEntry>();
+let mathOverflowFlushFrame: number | null = null;
+
+function flushMathOverflowChecks(): void {
+  const batch = Array.from(pendingMathOverflowEntries);
+  pendingMathOverflowEntries.clear();
+  const containerWidthCache = new WeakMap<HTMLElement, number>();
+  const results: Array<{ entry: MathOverflowEntry; overflows: boolean }> = [];
+
+  // Phase 1: read every needed layout value before making any DOM writes.
+  for (const entry of batch) {
+    if (!entry.isActive() || !entry.dom.isConnected) {
+      continue;
+    }
+
+    if (entry.isBlock) {
+      const containerWidth = entry.previewDOM.clientWidth || entry.dom.clientWidth;
+      const overflows =
+        containerWidth > 0 && entry.previewDOM.scrollWidth > containerWidth + 1;
+      results.push({ entry, overflows });
+      continue;
+    }
+
+    const container = entry.dom.closest<HTMLElement>(
+      'p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote',
+    );
+    if (!container) {
+      continue;
+    }
+    let containerWidth = containerWidthCache.get(container);
+    if (containerWidth === undefined) {
+      containerWidth = container.clientWidth;
+      containerWidthCache.set(container, containerWidth);
+    }
+    if (containerWidth <= 0) {
+      continue;
+    }
+
+    let overflows = entry.previewDOM.scrollWidth > containerWidth + 1;
+    if (!overflows) {
+      const katexEl = entry.previewDOM.querySelector<HTMLElement>('.katex');
+      if (katexEl) {
+        const katexScrollWidth = Math.ceil(katexEl.scrollWidth);
+        overflows =
+          katexScrollWidth > containerWidth + 1 ||
+          Math.ceil(katexEl.getBoundingClientRect().width) > containerWidth + 1;
+      }
+    }
+    results.push({ entry, overflows });
+  }
+
+  // Phase 2: apply only the class and inline alignment changes that differ.
+  for (const { entry, overflows } of results) {
+    const hadClass = entry.dom.classList.contains('is-overflowing');
+    if (hadClass !== overflows) {
+      entry.dom.classList.toggle('is-overflowing', overflows);
+    }
+    if (!entry.isBlock) {
+      const nextAlign = overflows ? 'middle' : 'baseline';
+      if (entry.previewDOM.style.verticalAlign !== nextAlign) {
+        entry.previewDOM.style.verticalAlign = nextAlign;
+      }
+    }
+  }
+}
+
+function scheduleMathOverflowFlush(): void {
+  if (mathOverflowFlushFrame !== null) {
+    return;
+  }
+  const run = (): void => {
+    mathOverflowFlushFrame = null;
+    flushMathOverflowChecks();
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    mathOverflowFlushFrame = requestAnimationFrame(run);
+  } else {
+    mathOverflowFlushFrame = window.setTimeout(run, 16);
+  }
+}
+
+function queueMathOverflowCheck(entry: MathOverflowEntry): void {
+  pendingMathOverflowEntries.add(entry);
+  scheduleMathOverflowFlush();
+}
 
 function ensureMathOverflowResizeListener(): void {
   if (typeof window === 'undefined') {
@@ -88,21 +179,10 @@ function ensureMathOverflowResizeListener(): void {
   }
   w.__marivellMathOverflowResizeInstalled = true;
   window.addEventListener('resize', () => {
-    if (mathOverflowResizeScheduled) {
-      return;
+    for (const entry of activeMathOverflowEntries) {
+      pendingMathOverflowEntries.add(entry);
     }
-    mathOverflowResizeScheduled = true;
-    const run = () => {
-      mathOverflowResizeScheduled = false;
-      for (const callback of activeMathOverflowSyncCallbacks) {
-        callback();
-      }
-    };
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(run);
-    } else {
-      window.setTimeout(run, 16);
-    }
+    scheduleMathOverflowFlush();
   });
 }
 
@@ -298,6 +378,12 @@ export const MathInline = Node.create({
       // Cache last rendered text to skip redundant KaTeX renders.
       let lastRenderedText: string | null = null;
       let destroyed = false;
+      const overflowEntry: MathOverflowEntry = {
+        isBlock,
+        dom,
+        previewDOM,
+        isActive: () => !destroyed && (isBlock ? blockPreviewActive : inlinePreviewActive),
+      };
       let inlineHeightKeyCache: string | null = null;
       let inlineHeightKeyText: string | null = null;
       let inlineSizingKey = '';
@@ -319,6 +405,11 @@ export const MathInline = Node.create({
       const showBlockPlaceholder = (): void => {
         cancelU2Task();
         blockPreviewActive = false;
+        activeMathOverflowEntries.delete(overflowEntry);
+        pendingMathOverflowEntries.delete(overflowEntry);
+        if (dom.classList.contains('is-overflowing')) {
+          dom.classList.remove('is-overflowing');
+        }
         lastRenderedText = null;
         placeholderView.styleKey = null;
         dom.classList.add('math-block-node-placeholder');
@@ -453,32 +544,13 @@ export const MathInline = Node.create({
         return true;
       };
 
-      let blockOverflowFrame: number | null = null;
-      const syncBlockOverflowClass = (): void => {
-        if (blockOverflowFrame !== null && typeof cancelAnimationFrame === 'function') {
-          cancelAnimationFrame(blockOverflowFrame);
-        }
-        const measure = (): void => {
-          blockOverflowFrame = null;
-          if (destroyed || !blockPreviewActive || !dom.isConnected) {
-            return;
-          }
-          const containerWidth = previewDOM.clientWidth || dom.clientWidth;
-          const overflows = containerWidth > 0 && previewDOM.scrollWidth > containerWidth + 1;
-          dom.classList.toggle('is-overflowing', overflows);
-        };
-        if (typeof requestAnimationFrame === 'function') {
-          blockOverflowFrame = requestAnimationFrame(measure);
-        } else {
-          measure();
-        }
-      };
-
       const activateBlockPreview = (): void => {
         const cachedHeight = getCachedNodeHeight(getCachedBlockMathHeightKey());
         placeholderView.styleKey = null;
         dom.classList.remove('math-block-node-placeholder');
         blockPreviewActive = true;
+        activeMathOverflowEntries.add(overflowEntry);
+        queueMathOverflowCheck(overflowEntry);
         ensurePreviewAttached();
         previewDOM.style.display = '';
         renderPreview(node.textContent);
@@ -490,7 +562,6 @@ export const MathInline = Node.create({
         previewDOM.style.overflow = '';
         previewDOM.style.height = 'auto';
         previewDOM.style.minHeight = `${activeHeight}px`;
-        syncBlockOverflowClass();
         requestU2Swap();
       };
 
@@ -574,8 +645,12 @@ export const MathInline = Node.create({
       const showInlinePlaceholder = (): void => {
         cancelU2Task();
         inlinePreviewActive = false;
+        activeMathOverflowEntries.delete(overflowEntry);
+        pendingMathOverflowEntries.delete(overflowEntry);
+        if (dom.classList.contains('is-overflowing')) {
+          dom.classList.remove('is-overflowing');
+        }
         lastRenderedText = null;
-        dom.classList.remove('is-overflowing');
         dom.classList.add('math-inline-node--placeholder');
         if (isHeightMeasurementSuspended()) {
           previewDOM.replaceChildren();
@@ -595,37 +670,10 @@ export const MathInline = Node.create({
         applyInlineSizing();
       };
 
-      let inlineOverflowFrame: number | null = null;
-      const syncInlineOverflowClass = (): void => {
-        if (inlineOverflowFrame !== null && typeof cancelAnimationFrame === 'function') {
-          cancelAnimationFrame(inlineOverflowFrame);
-        }
-        const measure = (): void => {
-          inlineOverflowFrame = null;
-          if (destroyed || !inlinePreviewActive || isInlineEditing() || !dom.isConnected) {
-            return;
-          }
-          const container = dom.closest<HTMLElement>('p, li, td, th, h1, h2, h3, h4, h5, h6, blockquote');
-          const containerWidth = container?.clientWidth ?? 0;
-          const katexEl = previewDOM.querySelector<HTMLElement>('.katex');
-          const contentWidth = Math.max(
-            previewDOM.scrollWidth,
-            katexEl ? Math.ceil(katexEl.scrollWidth) : 0,
-            katexEl ? Math.ceil(katexEl.getBoundingClientRect().width) : 0,
-          );
-          const overflows = containerWidth > 0 && contentWidth > containerWidth + 1;
-          dom.classList.toggle('is-overflowing', overflows);
-          previewDOM.style.verticalAlign = overflows ? 'middle' : 'baseline';
-        };
-        if (typeof requestAnimationFrame === 'function') {
-          inlineOverflowFrame = requestAnimationFrame(measure);
-        } else {
-          measure();
-        }
-      };
-
       const activateInlinePreview = (): void => {
         inlinePreviewActive = true;
+        activeMathOverflowEntries.add(overflowEntry);
+        queueMathOverflowCheck(overflowEntry);
         dom.classList.remove('math-inline-node--placeholder');
         if (inlineRegistration) {
           syncInlineMathPlaceholderKey(inlineRegistration);
@@ -634,7 +682,6 @@ export const MathInline = Node.create({
         renderPreview(node.textContent);
         resetInlineActiveSizing();
         previewDOM.style.display = 'inline-block';
-        syncInlineOverflowClass();
         if (isInlineEditing()) {
           restoreU2Task();
         } else {
@@ -873,8 +920,6 @@ export const MathInline = Node.create({
       });
 
       ensureMathOverflowResizeListener();
-      const overflowSyncHandler = isBlock ? syncBlockOverflowClass : syncInlineOverflowClass;
-      activeMathOverflowSyncCallbacks.add(overflowSyncHandler);
 
       mathLog('nodeView created:', node.textContent);
       if (isBlock) {
@@ -963,11 +1008,10 @@ export const MathInline = Node.create({
           if (isBlock) {
             if (blockPreviewActive) {
               renderPreview(node.textContent);
-              syncBlockOverflowClass();
+              queueMathOverflowCheck(overflowEntry);
             } else if (isBlockMathSelected()) {
               activateBlockPreview();
             } else {
-              dom.classList.remove('is-overflowing');
               showBlockPlaceholder();
             }
           } else {
@@ -994,18 +1038,14 @@ export const MathInline = Node.create({
         deselectNode() {},
         destroy() {
           destroyed = true;
-          activeMathOverflowSyncCallbacks.delete(overflowSyncHandler);
+          activeMathOverflowEntries.delete(overflowEntry);
+          pendingMathOverflowEntries.delete(overflowEntry);
+          if (dom.classList.contains('is-overflowing')) {
+            dom.classList.remove('is-overflowing');
+          }
           if (editScrollTimer !== null) {
             window.clearTimeout(editScrollTimer);
             editScrollTimer = null;
-          }
-          if (blockOverflowFrame !== null && typeof cancelAnimationFrame === 'function') {
-            cancelAnimationFrame(blockOverflowFrame);
-            blockOverflowFrame = null;
-          }
-          if (inlineOverflowFrame !== null && typeof cancelAnimationFrame === 'function') {
-            cancelAnimationFrame(inlineOverflowFrame);
-            inlineOverflowFrame = null;
           }
           cancelU2Task();
           blockMathPlaceholderViews.delete(placeholderView);

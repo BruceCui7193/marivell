@@ -1274,24 +1274,36 @@ export default function EditorShell({
         root.style.setProperty('--desktop-statusbar-height', statusVal);
       }
       if (prevToolbar !== toolbarVal || prevStatus !== statusVal) {
-        window.dispatchEvent(new Event('marivell:editor-font-scale-applied'));
+        window.dispatchEvent(new Event('marivell:chrome-height-change'));
       }
     };
 
+    let rafId: number | null = null;
+    const scheduleSync = () => {
+      if (rafId !== null) {
+        return;
+      }
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        syncChromeHeights();
+      });
+    };
+
     syncChromeHeights();
-    const rafId = window.requestAnimationFrame(syncChromeHeights);
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncChromeHeights) : null;
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleSync) : null;
     const toolbarEl = window.document.querySelector<HTMLElement>('.toolbar');
     const statusEl = window.document.querySelector<HTMLElement>('.status-bar');
     if (ro) {
       if (toolbarEl) ro.observe(toolbarEl);
       if (statusEl) ro.observe(statusEl);
     }
-    window.addEventListener('resize', syncChromeHeights);
+    window.addEventListener('resize', scheduleSync);
     return () => {
-      window.cancelAnimationFrame(rafId);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
       ro?.disconnect();
-      window.removeEventListener('resize', syncChromeHeights);
+      window.removeEventListener('resize', scheduleSync);
     };
   }, [isMobileLayout, toolbarVisible]);
   const [sidebarTab, setSidebarTab] = useState<'files' | 'outline'>('files');

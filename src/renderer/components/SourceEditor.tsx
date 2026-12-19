@@ -420,6 +420,7 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
     window.addEventListener('resize', handleZoomOrResize);
     window.addEventListener('marivell:editor-zoom-change', handleZoomOrResize);
     window.addEventListener('marivell:editor-font-scale-applied', handleZoomOrResize);
+    window.addEventListener('marivell:chrome-height-change', handleZoomOrResize);
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined' && rootRef.current) {
       observer = new ResizeObserver(handleZoomOrResize);
@@ -433,6 +434,7 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
       window.removeEventListener('resize', handleZoomOrResize);
       window.removeEventListener('marivell:editor-zoom-change', handleZoomOrResize);
       window.removeEventListener('marivell:editor-font-scale-applied', handleZoomOrResize);
+      window.removeEventListener('marivell:chrome-height-change', handleZoomOrResize);
     };
   }, [measureMetrics, syncActiveLineOverlay, updateVirtualRange]);
 

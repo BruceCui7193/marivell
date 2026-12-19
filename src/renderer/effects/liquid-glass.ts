@@ -56,6 +56,15 @@ export const LIQUID_GLASS_SURFACE_SELECTOR = [
   '.mobile-language-sheet',
 ].join(',');
 
+const LIQUID_GLASS_WIDE_CHROME_SELECTOR = [
+  '.toolbar',
+  '.status-bar',
+  '.sidebar',
+  '.mobile-header',
+  '.mobile-format-bar',
+  '.mobile-latex-bar',
+].join(',');
+
 const LIQUID_GLASS_ANIMATED_SURFACE_SELECTOR = [
   '.toolbar-menu',
   '.toolbar-submenu',
@@ -378,16 +387,20 @@ function buildFilterMarkup(
   height: number,
   assets: MapAssets,
   isReadablePanel: boolean,
+  isWideChrome: boolean,
+  isSidebar: boolean,
 ): string {
   const config = LIQUID_GLASS_CONFIG;
   const baseBlur = Math.max(0.2, Math.min(config.blurAmount, 12));
   // Dense text panels (sidebar, settings, sheets, menus) sit directly over document text:
-  // a gentle optical blur floor (~3.8px) prevents background letters from tangling with
-  // foreground labels while staying far clearer & more refractive than Frosted Glass (20px).
-  const safeBlur = isReadablePanel ? Math.max(baseBlur, 3.8) : baseBlur;
+  // a gentle optical blur floor prevents background letters from tangling with foreground
+  // labels while staying far clearer & more refractive than Frosted Glass.
+  const safeBlur = isReadablePanel
+    ? Math.max(baseBlur, isSidebar ? 5.6 : 3.8)
+    : baseBlur;
   const minSide = Math.min(width, height);
   const safeScale = Math.min(assets.scale, Math.max(14, minSide * 0.46), 54);
-  const useChromaticDispersion = !isTouchInteraction() && safeScale >= 12;
+  const useChromaticDispersion = !isTouchInteraction() && !isWideChrome && safeScale >= 12;
 
   if (useChromaticDispersion) {
     const scaleR = (safeScale * 1.07).toFixed(2);
@@ -420,12 +433,17 @@ function buildFilterMarkup(
   ].join('');
 }
 
-function getMapAssets(width: number, height: number, radius: number, bezelWidth: number): MapAssets | null {
+function getMapAssets(
+  width: number,
+  height: number,
+  radius: number,
+  bezelWidth: number,
+  isWideChrome: boolean,
+): MapAssets | null {
   const config = LIQUID_GLASS_CONFIG;
   const isCompactDevice = isTouchInteraction();
-  const effectiveMaxMapSize = isCompactDevice
-    ? Math.min(config.maxMapSize, 256)
-    : config.maxMapSize;
+  const compactMaxMapSize = isCompactDevice ? Math.min(config.maxMapSize, 256) : config.maxMapSize;
+  const effectiveMaxMapSize = isWideChrome ? Math.min(compactMaxMapSize, 384) : compactMaxMapSize;
   const scaleFactor = Math.min(1, effectiveMaxMapSize / Math.max(width, height));
   const mapWidth = Math.max(8, Math.round(width * scaleFactor));
   const mapHeight = Math.max(8, Math.round(height * scaleFactor));
@@ -608,7 +626,8 @@ function updateSurface(element: HTMLElement): void {
     return;
   }
 
-  const assets = getMapAssets(width, height, radius, bezelWidth);
+  const isWideChrome = element.matches(LIQUID_GLASS_WIDE_CHROME_SELECTOR);
+  const assets = getMapAssets(width, height, radius, bezelWidth, isWideChrome);
   if (!assets) {
     return;
   }
@@ -624,6 +643,8 @@ function updateSurface(element: HTMLElement): void {
     height,
     assets,
     element.matches(LIQUID_GLASS_READABLE_PANEL_SELECTOR),
+    isWideChrome,
+    element.matches('.sidebar'),
   );
   let layer = record.layer;
   if (!layer || !layer.isConnected) {
@@ -807,12 +828,28 @@ function mutationNeedsReconcile(records: MutationRecord[]): boolean {
       ) {
         return true;
       }
+      if (
+        record.attributeName === 'class' &&
+        record.target.matches('.math-inline-node, .math-block-node, .katex')
+      ) {
+        continue;
+      }
+      if (record.target.closest('.editor-surface, .ProseMirror')) {
+        continue;
+      }
     }
     if (record.type !== 'childList') {
       continue;
     }
     for (const node of [...record.addedNodes, ...record.removedNodes]) {
       if (!(node instanceof Element)) {
+        continue;
+      }
+      if (
+        node.matches(
+          'span, math, path, line, .katex, .math-node-preview, .math-inline-node, .math-block-node',
+        )
+      ) {
         continue;
       }
       if (node.matches(LIQUID_GLASS_SURFACE_SELECTOR) || node.querySelector(LIQUID_GLASS_SURFACE_SELECTOR)) {
