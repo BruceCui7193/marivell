@@ -15,10 +15,10 @@ if (keystorePropertiesFile.exists()) {
     }
 }
 
-def releaseStoreFilePath = System.getenv('ANDROID_KEYSTORE_PATH') ?: keystoreProperties.getProperty('storeFile')
-def releaseStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: keystoreProperties.getProperty('storePassword')
-def releaseKeyAlias = System.getenv('ANDROID_KEY_ALIAS') ?: keystoreProperties.getProperty('keyAlias')
-def releaseKeyPassword = System.getenv('ANDROID_KEY_PASSWORD') ?: keystoreProperties.getProperty('keyPassword')
+def releaseStoreFilePath = (System.getenv('ANDROID_KEYSTORE_PATH') ?: keystoreProperties.getProperty('storeFile'))?.trim()
+def releaseStorePassword = (System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: keystoreProperties.getProperty('storePassword'))?.trim()
+def releaseKeyAlias = (System.getenv('ANDROID_KEY_ALIAS') ?: keystoreProperties.getProperty('keyAlias'))?.trim()
+def releaseKeyPassword = (System.getenv('ANDROID_KEY_PASSWORD') ?: keystoreProperties.getProperty('keyPassword'))?.trim()
 def releaseStoreFileObj = releaseStoreFilePath ? file(releaseStoreFilePath) : null
 def hasReleaseSigning = releaseStoreFileObj != null &&
         releaseStoreFileObj.exists() &&

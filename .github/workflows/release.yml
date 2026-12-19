@@ -136,8 +136,14 @@ jobs:
             echo "::error::Missing Android signing secrets. Please configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in GitHub repository Secrets."
             exit 1
           fi
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/marivell-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${RUNNER_TEMP}/marivell-release.jks"
           chmod 600 "${RUNNER_TEMP}/marivell-release.jks"
+          echo "Decoded keystore size: $(wc -c < "${RUNNER_TEMP}/marivell-release.jks") bytes"
+          keytool -list \
+            -keystore "${RUNNER_TEMP}/marivell-release.jks" \
+            -storepass "$(printf '%s' "$ANDROID_KEYSTORE_PASSWORD" | tr -d '\r\n')" \
+            -alias "$(printf '%s' "$ANDROID_KEY_ALIAS" | tr -d '\r\n')" >/dev/null
+          echo "Keystore and alias verified successfully."
 
       - name: Sync Capacitor web bundle
         run: npm run cap:sync
