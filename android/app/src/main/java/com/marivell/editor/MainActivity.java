@@ -4,7 +4,6 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
-import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
 
@@ -14,7 +13,6 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        WebView.enableSlowWholeDocumentDraw();
         registerPlugin(MarivellNativePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);

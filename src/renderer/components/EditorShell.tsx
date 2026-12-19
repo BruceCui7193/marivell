@@ -152,10 +152,15 @@ import {
 import { setSearchHighlights, clearSearchHighlights } from '../editor/plugins/search-highlight';
 import { calculateDocumentStats, fileToBase64 } from '../editor/utils/helpers';
 import { extractOutline, type OutlineItem } from '../utils/document';
+import type { RecentFileEntry } from '../utils/recent-files';
+import { DEFAULT_EDITOR_ZOOM } from '../settings';
 
 interface EditorShellProps {
   document: EditorDocumentState;
   folder: OpenedFolder | null;
+  recentFiles?: RecentFileEntry[];
+  editorZoom?: number;
+  sourceWordWrap?: boolean;
   theme: ThemeMode;
   themePalette: ThemePalette;
   glassEffect: GlassEffect;
@@ -167,6 +172,10 @@ interface EditorShellProps {
   /** Reload from disk without an extra discard prompt (external change flow). */
   onReloadDocumentPath: (filePath: string) => void | Promise<void>;
   onOpenFolder: () => void;
+  onClearRecentFiles?: () => void;
+  onRemoveRecentFile?: (filePath: string) => void;
+  onSetEditorZoom?: (zoom: number) => void;
+  onSetSourceWordWrap?: (enabled: boolean) => void;
   onSaveDocument: (markdown?: string, stats?: DocumentStats) => Promise<boolean> | boolean;
   onSaveDocumentAs: (markdown?: string, stats?: DocumentStats) => Promise<SavedDocument | null> | SavedDocument | null;
   onCreateDocument: () => void;
@@ -872,9 +881,11 @@ interface EditorViewportProps {
   editorFrameRef: RefObject<HTMLDivElement>;
   editorHostRef: RefObject<HTMLDivElement>;
   loading: boolean;
+  readOnly: boolean;
   searchPanel: JSX.Element | null;
   sourceMode: boolean;
   sourceDraft: string;
+  sourceWordWrap: boolean;
   sourceTextareaRef: RefObject<HTMLTextAreaElement>;
   onFrameMouseDown: (event: MouseEvent<HTMLDivElement>) => void;
   onSourceChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
@@ -889,9 +900,11 @@ const EditorViewport = memo(function EditorViewport({
   editorFrameRef,
   editorHostRef,
   loading,
+  readOnly,
   searchPanel,
   sourceMode,
   sourceDraft,
+  sourceWordWrap,
   sourceTextareaRef,
   onFrameMouseDown,
   onSourceChange,
@@ -905,7 +918,12 @@ const EditorViewport = memo(function EditorViewport({
   return (
     <div
       ref={editorFrameRef}
-      className={['editor-frame', sourceMode ? 'is-source' : '', loading ? 'is-loading' : '']
+      className={[
+        'editor-frame',
+        sourceMode ? 'is-source' : '',
+        loading ? 'is-loading' : '',
+        readOnly ? 'is-readonly' : '',
+      ]
         .filter(Boolean)
         .join(' ')}
       onMouseDown={onFrameMouseDown}
@@ -942,6 +960,8 @@ const EditorViewport = memo(function EditorViewport({
         <SourceEditor
           ref={sourceTextareaRef}
           value={sourceDraft}
+          wordWrap={sourceWordWrap}
+          readOnly={readOnly}
           onChange={onSourceChange}
           onSelect={onSourceSelect}
           onCursorChange={onSourceCursorChange}
@@ -1087,6 +1107,9 @@ const SearchPanel = memo(function SearchPanel({
 export default function EditorShell({
   document,
   folder,
+  recentFiles = [],
+  editorZoom = DEFAULT_EDITOR_ZOOM,
+  sourceWordWrap = false,
   theme,
   themePalette,
   glassEffect,
@@ -1097,6 +1120,10 @@ export default function EditorShell({
   onOpenDocumentPath,
   onReloadDocumentPath,
   onOpenFolder,
+  onClearRecentFiles,
+  onRemoveRecentFile,
+  onSetEditorZoom,
+  onSetSourceWordWrap,
   onSaveDocument,
   onSaveDocumentAs,
   onCreateDocument,
@@ -1106,6 +1133,9 @@ export default function EditorShell({
   onOpenSettings,
 }: EditorShellProps) {
   useAppLanguage();
+  const [readOnly, setReadOnly] = useState(false);
+  const readOnlyRef = useRef(false);
+  readOnlyRef.current = readOnly;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
@@ -3921,8 +3951,9 @@ export default function EditorShell({
       if (editor.isDestroyed) {
         return;
       }
-      if (!editor.isEditable) {
-        editor.setEditable(true);
+      const targetEditable = !readOnlyRef.current;
+      if (editor.isEditable !== targetEditable) {
+        editor.setEditable(targetEditable);
       }
     };
 
@@ -3977,7 +4008,7 @@ export default function EditorShell({
         return;
       }
       finished = true;
-      editor.setEditable(true);
+      editor.setEditable(!readOnlyRef.current);
       setLoadingExternalDocument(false);
       if (window.markdownEditor.getBenchmarkEnabled?.()) {
         window.markdownEditor.reportBenchmarkMetric('visual-editor-ready', Date.now());
@@ -4416,7 +4447,7 @@ export default function EditorShell({
       // If this load is still the latest owner, unlock so a cancelled/re-run path
       // cannot leave contenteditable=false. A newer load will lock again immediately.
       if (latestExternalLoadRef.current === loadId && !editor.isDestroyed) {
-        editor.setEditable(true);
+        editor.setEditable(!readOnlyRef.current);
         setLoadingExternalDocument(false);
       }
     };
@@ -5965,6 +5996,35 @@ export default function EditorShell({
     }
   }, [prepareExportPayload]);
 
+  const callShareDocument = useCallback(
+    async (format: 'markdown' | 'html') => {
+      const shareFn = window.markdownEditor.shareDocument;
+      if (!shareFn) {
+        return;
+      }
+      if (format === 'html') {
+        const result = await prepareExportPayload('image');
+        if (!result.captured) {
+          await shareFn({ ...result.payload, format: 'html' });
+        }
+        return;
+      }
+      await shareFn({ ...getExportPayload(), format: 'markdown' });
+    },
+    [getExportPayload, prepareExportPayload],
+  );
+
+  const callShareImage = useCallback(async () => {
+    const shareFn = window.markdownEditor.shareImage;
+    if (!shareFn) {
+      return;
+    }
+    const result = await prepareExportPayload('image');
+    if (!result.captured) {
+      await shareFn(result.payload);
+    }
+  }, [prepareExportPayload]);
+
   const callExportPandoc = useCallback(
     async (
       format: Parameters<typeof window.markdownEditor.exportWithPandoc>[1],
@@ -6177,6 +6237,51 @@ export default function EditorShell({
   const handleExportImage = useCallback(() => {
     void callExportImage();
   }, [callExportImage]);
+
+  const handleShareMarkdown = useCallback(() => {
+    void callShareDocument('markdown');
+  }, [callShareDocument]);
+
+  const handleShareHtml = useCallback(() => {
+    void callShareDocument('html');
+  }, [callShareDocument]);
+
+  const handleShareImage = useCallback(() => {
+    void callShareImage();
+  }, [callShareImage]);
+
+  const handleToggleReadOnly = useCallback(() => {
+    setReadOnly((current) => {
+      const next = !current;
+      if (next && window.document.activeElement instanceof HTMLElement) {
+        window.document.activeElement.blur();
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleSourceWordWrap = useCallback(() => {
+    onSetSourceWordWrap?.(!sourceWordWrap);
+  }, [onSetSourceWordWrap, sourceWordWrap]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) {
+      return;
+    }
+    if (!loadingExternalDocument) {
+      editor.setEditable(!readOnly);
+    }
+    if (readOnly && window.document.activeElement instanceof HTMLElement) {
+      const activeEl = window.document.activeElement;
+      if (
+        activeEl.classList.contains('ProseMirror') ||
+        activeEl.classList.contains('source-editor__input') ||
+        Boolean(activeEl.closest('.editor-surface'))
+      ) {
+        activeEl.blur();
+      }
+    }
+  }, [editor, loadingExternalDocument, readOnly]);
 
   const handleExportPandoc = useCallback(
     (format: Parameters<typeof window.markdownEditor.exportWithPandoc>[1]) => {
@@ -6488,7 +6593,12 @@ export default function EditorShell({
   ]);
 
   return (
-    <div className="app-shell" data-theme={resolvedTheme} data-color-scheme={themePalette}>
+    <div
+      className="app-shell"
+      data-theme={resolvedTheme}
+      data-color-scheme={themePalette}
+      data-reading-mode={readOnly ? 'true' : 'false'}
+    >
       {isMobileLayout ? (
         <MobileToolbar
           editor={editor}
@@ -6497,6 +6607,9 @@ export default function EditorShell({
           stats={liveStats}
           lastSavedAt={document.lastSavedAt}
           sourceCursor={sourceMode ? sourceCursor : null}
+          readOnly={readOnly}
+          sourceWordWrap={sourceWordWrap}
+          editorZoom={editorZoom}
           theme={theme}
           themePalette={themePalette}
           glassEffect={glassEffect}
@@ -6504,6 +6617,9 @@ export default function EditorShell({
           sidebarVisible={sidebarVisible}
           searchVisible={searchOpen}
           onToggleSidebar={handleToggleSidebar}
+          onToggleReadOnly={handleToggleReadOnly}
+          onToggleSourceWordWrap={onSetSourceWordWrap ? handleToggleSourceWordWrap : undefined}
+          onSetEditorZoom={onSetEditorZoom}
           onNewDocument={onCreateDocument}
           onSave={handleToolbarSave}
           onSaveAs={handleToolbarSaveAs}
@@ -6516,6 +6632,9 @@ export default function EditorShell({
           onInsertImage={handleInsertImage}
           onExportPdf={handleExportPdf}
           onExportImage={handleExportImage}
+          onShareMarkdown={window.markdownEditor.shareDocument ? handleShareMarkdown : undefined}
+          onShareHtml={window.markdownEditor.shareDocument ? handleShareHtml : undefined}
+          onShareImage={window.markdownEditor.shareImage ? handleShareImage : undefined}
           onOpenSettings={onOpenSettings}
           onSetTheme={onSetTheme}
           onSetThemePalette={onSetThemePalette}
@@ -6564,6 +6683,9 @@ export default function EditorShell({
           currentFilePath={document.path}
           folderEntries={folder?.entries ?? []}
           folderPath={folder?.path ?? null}
+          recentFiles={recentFiles}
+          onClearRecentFiles={onClearRecentFiles}
+          onRemoveRecentFile={onRemoveRecentFile}
           onCloseMobileDrawer={isMobileLayout ? () => setSidebarVisible(false) : undefined}
           onNavigateOutline={(item) => {
             handleNavigateOutline(item);
@@ -6589,6 +6711,7 @@ export default function EditorShell({
           editorFrameRef={editorFrameRef}
           editorHostRef={editorHostRef}
           loading={loadingExternalDocument}
+          readOnly={readOnly}
           onFrameMouseDown={handleFrameMouseDown}
           onSourceChange={handleSourceChange}
           onSourceSelect={handleSourceSelect}
@@ -6598,6 +6721,7 @@ export default function EditorShell({
           searchPanel={searchPanel}
           sourceDraft={sourceDraft}
           sourceMode={sourceMode}
+          sourceWordWrap={sourceWordWrap}
           sourceTextareaRef={sourceTextareaRef}
         />
       </main>
@@ -6609,6 +6733,10 @@ export default function EditorShell({
         title={document.title}
         sourceMode={sourceMode}
         sourceCursor={sourceMode ? sourceCursor : null}
+        readOnly={readOnly}
+        onToggleReadOnly={handleToggleReadOnly}
+        sourceWordWrap={sourceWordWrap}
+        onToggleSourceWordWrap={onSetSourceWordWrap ? handleToggleSourceWordWrap : undefined}
       />
 
       <ContextMenu menu={contextMenu} onClose={closeContextMenu} />

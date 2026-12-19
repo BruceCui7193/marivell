@@ -8,9 +8,12 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -29,6 +32,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResult;
+import androidx.core.content.FileProvider;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.JSArray;
@@ -43,6 +47,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
@@ -50,6 +55,7 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 @CapacitorPlugin(name = "MarivellNative")
 public class MarivellNativePlugin extends Plugin {
@@ -57,10 +63,19 @@ public class MarivellNativePlugin extends Plugin {
     private static final String LOG_TAG = "MarivellNative";
     private static final String IMAGE_MEDIA_DIRECTORY = "Marivell";
     private static final String EXPORT_CACHE_DIRECTORY = "marivell-exports";
+    private static final String SHARE_CACHE_DIRECTORY = "marivell-share";
+    private static final int CAPTURE_WIDTH_PX = 1080;
+    private static final int CAPTURE_MAX_HEIGHT_PX = 16384;
+    private static final int CAPTURE_TILE_HEIGHT_PX = 1600;
     private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final AtomicLong VISUAL_STATE_REQUEST_ID = new AtomicLong();
 
     private static volatile MarivellNativePlugin activePlugin;
     private static volatile JSObject pendingInitialDocument;
+
+    private interface PngCaptureCallback {
+        void onComplete(byte[] pngBytes, Exception error);
+    }
 
     @Override
     public void load() {
@@ -393,16 +408,14 @@ public class MarivellNativePlugin extends Plugin {
         String base64 = stripDataUriPrefix(call.getString("base64", ""));
         String fileName = imageExportFileName(call.getString("title", "Marivell"));
         if (!base64.isEmpty()) {
+            final byte[] providedBytes;
             try {
-                byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
-                String path = savePng(bytes, fileName);
-                getActivity().runOnUiThread(() ->
-                    Toast.makeText(getContext(), "Saved: Pictures/" + IMAGE_MEDIA_DIRECTORY + "/" + fileName, Toast.LENGTH_SHORT).show()
-                );
-                resolveAndRelease(call, new JSObject().put("exported", true).put("path", path));
+                providedBytes = Base64.decode(base64, Base64.DEFAULT);
             } catch (Exception error) {
                 rejectAndRelease(call, "Unable to export image: " + error.getMessage(), error);
+                return;
             }
+            saveExportedPng(call, providedBytes, fileName, true);
             return;
         }
 
@@ -412,107 +425,101 @@ public class MarivellNativePlugin extends Plugin {
             return;
         }
 
-        final String snapshotHtml = html;
-        final int targetWidthPx = 1080;
-        final int maxHeightPx = 16384;
-        final AtomicBoolean finished = new AtomicBoolean(false);
-        final Handler mainHandler = new Handler(Looper.getMainLooper());
-
-        getActivity().runOnUiThread(() -> {
-            try {
-                WebView captureView = new WebView(getContext());
-                captureView.getSettings().setJavaScriptEnabled(false);
-                captureView.getSettings().setDomStorageEnabled(false);
-                captureView.getSettings().setAllowFileAccess(false);
-                captureView.getSettings().setUseWideViewPort(false);
-                captureView.setInitialScale(200);
-                captureView.measure(
-                    View.MeasureSpec.makeMeasureSpec(targetWidthPx, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY)
-                );
-                captureView.layout(0, 0, targetWidthPx, 100);
-
-                final WebViewClient bridgeClient = getBridge().getWebViewClient();
-                captureView.setWebViewClient(new WebViewClient() {
-                    @Override
-                    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                        if (bridgeClient != null) {
-                            return bridgeClient.shouldInterceptRequest(view, request);
-                        }
-                        return super.shouldInterceptRequest(view, request);
-                    }
-
-                    @Override
-                    public void onPageFinished(WebView view, String url) {
-                        if (!finished.compareAndSet(false, true)) {
-                            return;
-                        }
-                        mainHandler.postDelayed(() -> {
-                            Bitmap bitmap = null;
-                            try {
-                                @SuppressWarnings("deprecation")
-                                float scale = view.getScale();
-                                if (scale <= 0f) {
-                                    scale = 2f;
-                                }
-                                int rawHeight = (int) Math.ceil(view.getContentHeight() * scale);
-                                int targetHeightPx = Math.max(400, Math.min(maxHeightPx, rawHeight + 32));
-                                view.measure(
-                                    View.MeasureSpec.makeMeasureSpec(targetWidthPx, View.MeasureSpec.EXACTLY),
-                                    View.MeasureSpec.makeMeasureSpec(targetHeightPx, View.MeasureSpec.EXACTLY)
-                                );
-                                view.layout(0, 0, targetWidthPx, targetHeightPx);
-
-                                bitmap = Bitmap.createBitmap(targetWidthPx, targetHeightPx, Bitmap.Config.ARGB_8888);
-                                Canvas canvas = new Canvas(bitmap);
-                                view.draw(canvas);
-
-                                final Bitmap readyBitmap = bitmap;
-                                bitmap = null;
-                                view.destroy();
-
-                                new Thread(() -> {
-                                    try {
-                                        ByteArrayOutputStream out = new ByteArrayOutputStream();
-                                        readyBitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
-                                        byte[] pngBytes = out.toByteArray();
-                                        String path = savePng(pngBytes, fileName);
-                                        mainHandler.post(() ->
-                                            Toast.makeText(
-                                                getContext(),
-                                                "Saved: Pictures/" + IMAGE_MEDIA_DIRECTORY + "/" + fileName,
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        );
-                                        resolveAndRelease(
-                                            call,
-                                            new JSObject().put("exported", true).put("path", path)
-                                        );
-                                    } catch (Exception error) {
-                                        rejectAndRelease(
-                                            call,
-                                            "Unable to save exported image: " + error.getMessage(),
-                                            error
-                                        );
-                                    } finally {
-                                        readyBitmap.recycle();
-                                    }
-                                }).start();
-                            } catch (Exception error) {
-                                if (bitmap != null) {
-                                    bitmap.recycle();
-                                }
-                                view.destroy();
-                                rejectAndRelease(call, "Unable to capture image: " + error.getMessage(), error);
-                            }
-                        }, 350);
-                    }
-                });
-
-                captureView.loadDataWithBaseURL("https://localhost/", snapshotHtml, "text/html", "UTF-8", null);
-            } catch (Exception error) {
-                rejectAndRelease(call, "Unable to initialize image export: " + error.getMessage(), error);
+        captureHtmlToPngBytes(call, html, (pngBytes, error) -> {
+            if (error != null) {
+                rejectAndRelease(call, "Unable to export image: " + error.getMessage(), error);
+                return;
             }
+            saveExportedPng(call, pngBytes, fileName, true);
+        });
+    }
+
+    @PluginMethod
+    public void shareDocument(PluginCall call) {
+        String title = call.getString("title", "Marivell");
+        if (title == null || title.trim().isEmpty()) {
+            title = "Marivell";
+        }
+        final String safeTitle = title.trim();
+        final String markdown = call.getString("markdown", "");
+        final String html = call.getString("html", "");
+        final String format = call.getString("format", "markdown");
+        final Context context = getContext().getApplicationContext();
+        final boolean useHtml = "html".equals(format) && html != null && !html.isEmpty();
+        final String extension = useHtml ? ".html" : ".md";
+        final String mimeType = useHtml ? "text/html" : "text/markdown";
+        final String safeName = safeFileBaseName(safeTitle, "Marivell");
+        final String content = useHtml ? html : (markdown == null ? "" : markdown);
+
+        IO_EXECUTOR.execute(() -> {
+            try {
+                File shareDirectory = getShareDirectory(context);
+                cleanupStaleShareFiles(shareDirectory);
+                File file = uniqueExportFile(shareDirectory, safeName + extension);
+                try (FileOutputStream output = new FileOutputStream(file)) {
+                    output.write(content.getBytes(StandardCharsets.UTF_8));
+                    output.flush();
+                }
+
+                Uri uri = FileProvider.getUriForFile(
+                    context,
+                    context.getPackageName() + ".fileprovider",
+                    file
+                );
+                Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                shareIntent.setType(mimeType);
+                shareIntent.putExtra(Intent.EXTRA_STREAM, uri);
+                shareIntent.putExtra(Intent.EXTRA_SUBJECT, safeTitle);
+                if (!useHtml && markdown != null && markdown.length() <= 100000) {
+                    shareIntent.putExtra(Intent.EXTRA_TEXT, markdown);
+                }
+                shareIntent.setClipData(ClipData.newRawUri(safeTitle, uri));
+                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                grantReadUriPermission(context, shareIntent, uri);
+
+                launchShareChooser(context, shareIntent, safeTitle, call, file);
+            } catch (Exception error) {
+                rejectAndRelease(call, "Unable to share document: " + error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void shareImage(PluginCall call) {
+        String title = call.getString("title", "Marivell");
+        if (title == null || title.trim().isEmpty()) {
+            title = "Marivell";
+        }
+        final String safeTitle = title.trim();
+        final String base64 = stripDataUriPrefix(call.getString("base64", ""));
+        final String html = call.getString("html", "");
+        final String fileName = imageExportFileName(safeTitle);
+
+        if (!base64.isEmpty()) {
+            final byte[] bytes;
+            try {
+                bytes = Base64.decode(base64, Base64.DEFAULT);
+            } catch (Exception error) {
+                rejectAndRelease(call, "Unable to share image: " + error.getMessage(), error);
+                return;
+            }
+            IO_EXECUTOR.execute(() -> sharePngBytes(call, bytes, fileName, safeTitle, getContext().getApplicationContext()));
+            return;
+        }
+
+        if (html == null || html.isEmpty()) {
+            call.reject("Missing image data or HTML snapshot");
+            return;
+        }
+
+        captureHtmlToPngBytes(call, html, (pngBytes, error) -> {
+            if (error != null) {
+                rejectAndRelease(call, "Unable to share image: " + error.getMessage(), error);
+                return;
+            }
+            IO_EXECUTOR.execute(() ->
+                sharePngBytes(call, pngBytes, fileName, safeTitle, getContext().getApplicationContext())
+            );
         });
     }
 
@@ -660,6 +667,379 @@ public class MarivellNativePlugin extends Plugin {
             .put("markdown", markdown);
     }
 
+    private void captureHtmlToPngBytes(PluginCall call, String html, PngCaptureCallback callback) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            callback.onComplete(null, new IllegalStateException("Activity is not available"));
+            return;
+        }
+
+        final String snapshotHtml = html;
+        final AtomicBoolean pageFinished = new AtomicBoolean(false);
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+        activity.runOnUiThread(() -> {
+            WebView captureView = null;
+            try {
+                captureView = new WebView(getContext());
+                captureView.setVerticalScrollBarEnabled(false);
+                captureView.setHorizontalScrollBarEnabled(false);
+                captureView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                captureView.getSettings().setJavaScriptEnabled(false);
+                captureView.getSettings().setDomStorageEnabled(false);
+                captureView.getSettings().setAllowFileAccess(false);
+                captureView.getSettings().setUseWideViewPort(false);
+                captureView.setInitialScale(200);
+                measureAndLayoutCaptureView(captureView, CAPTURE_WIDTH_PX, CAPTURE_TILE_HEIGHT_PX);
+
+                final WebView view = captureView;
+                final WebViewClient bridgeClient = getBridge().getWebViewClient();
+                view.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(
+                        WebView webView,
+                        WebResourceRequest request
+                    ) {
+                        if (bridgeClient != null) {
+                            return bridgeClient.shouldInterceptRequest(webView, request);
+                        }
+                        return super.shouldInterceptRequest(webView, request);
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView finishedView, String url) {
+                        if (!pageFinished.compareAndSet(false, true)) {
+                            return;
+                        }
+                        mainHandler.postDelayed(
+                            () -> captureFinishedPage(finishedView, callback),
+                            320
+                        );
+                    }
+                });
+
+                view.loadDataWithBaseURL(
+                    "https://localhost/",
+                    snapshotHtml,
+                    "text/html",
+                    "UTF-8",
+                    null
+                );
+            } catch (Exception error) {
+                if (captureView != null) {
+                    captureView.destroy();
+                }
+                callback.onComplete(null, error);
+            }
+        });
+    }
+
+    private void captureFinishedPage(WebView view, PngCaptureCallback callback) {
+        Bitmap destination = null;
+        try {
+            @SuppressWarnings("deprecation")
+            float scale = view.getScale();
+            if (scale <= 0f) {
+                scale = 2f;
+            }
+            int rawHeight = (int) Math.ceil(view.getContentHeight() * scale);
+            int targetHeightPx = Math.max(
+                400,
+                Math.min(CAPTURE_MAX_HEIGHT_PX, rawHeight)
+            );
+
+            if (targetHeightPx <= CAPTURE_TILE_HEIGHT_PX) {
+                measureAndLayoutCaptureView(view, CAPTURE_WIDTH_PX, targetHeightPx);
+                destination = Bitmap.createBitmap(
+                    CAPTURE_WIDTH_PX,
+                    targetHeightPx,
+                    Bitmap.Config.ARGB_8888
+                );
+                view.draw(new Canvas(destination));
+                view.destroy();
+                finishPngCapture(destination, callback);
+                return;
+            }
+
+            measureAndLayoutCaptureView(view, CAPTURE_WIDTH_PX, CAPTURE_TILE_HEIGHT_PX);
+            destination = Bitmap.createBitmap(
+                CAPTURE_WIDTH_PX,
+                targetHeightPx,
+                Bitmap.Config.ARGB_8888
+            );
+            int maxScrollY = Math.max(0, rawHeight - CAPTURE_TILE_HEIGHT_PX);
+            captureTile(
+                view,
+                new Canvas(destination),
+                destination,
+                targetHeightPx,
+                maxScrollY,
+                0,
+                callback
+            );
+        } catch (Exception error) {
+            if (destination != null) {
+                destination.recycle();
+            }
+            view.destroy();
+            callback.onComplete(null, error);
+        }
+    }
+
+    private void captureTile(
+        WebView view,
+        Canvas destinationCanvas,
+        Bitmap destination,
+        int targetHeightPx,
+        int maxScrollY,
+        int offsetY,
+        PngCaptureCallback callback
+    ) {
+        final int sliceHeight = Math.min(
+            CAPTURE_TILE_HEIGHT_PX,
+            targetHeightPx - offsetY
+        );
+        final int requestedScrollY = Math.min(offsetY, maxScrollY);
+        view.scrollTo(0, requestedScrollY);
+        final int actualScrollY = Math.min(view.getScrollY(), maxScrollY);
+        final AtomicBoolean tileSettled = new AtomicBoolean(false);
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+        final Runnable finishTile = () -> {
+            if (!tileSettled.compareAndSet(false, true)) {
+                return;
+            }
+
+            Bitmap tile = null;
+            try {
+                tile = Bitmap.createBitmap(
+                    CAPTURE_WIDTH_PX,
+                    CAPTURE_TILE_HEIGHT_PX,
+                    Bitmap.Config.ARGB_8888
+                );
+                Canvas tileCanvas = new Canvas(tile);
+                tileCanvas.translate(0, -actualScrollY);
+                view.draw(tileCanvas);
+
+                int destinationTop = Math.max(actualScrollY, offsetY);
+                int destinationBottom = Math.min(
+                    offsetY + sliceHeight,
+                    actualScrollY + CAPTURE_TILE_HEIGHT_PX
+                );
+                int copyHeight = destinationBottom - destinationTop;
+                if (copyHeight > 0) {
+                    int sourceTop = destinationTop - actualScrollY;
+                    Rect sourceRect = new Rect(
+                        0,
+                        sourceTop,
+                        CAPTURE_WIDTH_PX,
+                        sourceTop + copyHeight
+                    );
+                    Rect destinationRect = new Rect(
+                        0,
+                        destinationTop,
+                        CAPTURE_WIDTH_PX,
+                        destinationBottom
+                    );
+                    destinationCanvas.drawBitmap(tile, sourceRect, destinationRect, null);
+                }
+
+                int nextOffsetY = offsetY + CAPTURE_TILE_HEIGHT_PX;
+                if (nextOffsetY >= targetHeightPx) {
+                    view.destroy();
+                    finishPngCapture(destination, callback);
+                } else {
+                    captureTile(
+                        view,
+                        destinationCanvas,
+                        destination,
+                        targetHeightPx,
+                        maxScrollY,
+                        nextOffsetY,
+                        callback
+                    );
+                }
+            } catch (Exception error) {
+                view.destroy();
+                destination.recycle();
+                callback.onComplete(null, error);
+            } finally {
+                if (tile != null) {
+                    tile.recycle();
+                }
+            }
+        };
+
+        mainHandler.postDelayed(finishTile, 40);
+        try {
+            view.postVisualStateCallback(
+                VISUAL_STATE_REQUEST_ID.incrementAndGet(),
+                new WebView.VisualStateCallback() {
+                    @Override
+                    public void onComplete(long requestId) {
+                        finishTile.run();
+                    }
+                }
+            );
+        } catch (Exception error) {
+            mainHandler.removeCallbacks(finishTile);
+            if (tileSettled.compareAndSet(false, true)) {
+                view.destroy();
+                destination.recycle();
+                callback.onComplete(null, error);
+            }
+        }
+    }
+
+    private void finishPngCapture(Bitmap bitmap, PngCaptureCallback callback) {
+        IO_EXECUTOR.execute(() -> {
+            try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                    throw new IOException("Unable to encode PNG");
+                }
+                callback.onComplete(output.toByteArray(), null);
+            } catch (Exception error) {
+                callback.onComplete(null, error);
+            } finally {
+                bitmap.recycle();
+            }
+        });
+    }
+
+    private void saveExportedPng(
+        PluginCall call,
+        byte[] bytes,
+        String fileName,
+        boolean showToast
+    ) {
+        IO_EXECUTOR.execute(() -> {
+            try {
+                String path = savePng(bytes, fileName);
+                if (showToast) {
+                    new Handler(Looper.getMainLooper()).post(() ->
+                        Toast.makeText(
+                            getContext(),
+                            "Saved: Pictures/" + IMAGE_MEDIA_DIRECTORY + "/" + fileName,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    );
+                }
+                resolveAndRelease(call, new JSObject().put("exported", true).put("path", path));
+            } catch (Exception error) {
+                rejectAndRelease(call, "Unable to save exported image: " + error.getMessage(), error);
+            }
+        });
+    }
+
+    private void sharePngBytes(
+        PluginCall call,
+        byte[] bytes,
+        String fileName,
+        String safeTitle,
+        Context context
+    ) {
+        try {
+            File shareDirectory = getShareDirectory(context);
+            cleanupStaleShareFiles(shareDirectory);
+            File file = uniqueExportFile(shareDirectory, fileName);
+            try (FileOutputStream output = new FileOutputStream(file)) {
+                output.write(bytes);
+                output.flush();
+            }
+
+            Uri uri = FileProvider.getUriForFile(
+                context,
+                context.getPackageName() + ".fileprovider",
+                file
+            );
+            Intent shareIntent = new Intent(Intent.ACTION_SEND);
+            shareIntent.setType("image/png");
+            shareIntent.putExtra(Intent.EXTRA_STREAM, uri);
+            shareIntent.putExtra(Intent.EXTRA_SUBJECT, safeTitle);
+            shareIntent.setClipData(ClipData.newRawUri(safeTitle, uri));
+            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            grantReadUriPermission(context, shareIntent, uri);
+
+            launchShareChooser(context, shareIntent, safeTitle, call, file);
+        } catch (Exception error) {
+            rejectAndRelease(call, "Unable to share image: " + error.getMessage(), error);
+        }
+    }
+
+    private void launchShareChooser(
+        Context context,
+        Intent shareIntent,
+        String safeTitle,
+        PluginCall call,
+        File file
+    ) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            Activity activity = getActivity();
+            if (activity == null) {
+                rejectAndRelease(call, "Activity is not available");
+                return;
+            }
+            try {
+                Intent chooser = Intent.createChooser(shareIntent, safeTitle);
+                activity.startActivity(chooser);
+                resolveAndRelease(
+                    call,
+                    new JSObject()
+                        .put("shared", true)
+                        .put("path", file.getAbsolutePath())
+                );
+            } catch (ActivityNotFoundException error) {
+                rejectAndRelease(call, "No application can share this file", error);
+            } catch (Exception error) {
+                rejectAndRelease(call, "Unable to launch share chooser: " + error.getMessage(), error);
+            }
+        });
+    }
+
+    private static void grantReadUriPermission(Context context, Intent intent, Uri uri) {
+        List<ResolveInfo> targets = context
+            .getPackageManager()
+            .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+        for (ResolveInfo target : targets) {
+            if (target.activityInfo != null) {
+                context.grantUriPermission(
+                    target.activityInfo.packageName,
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                );
+            }
+        }
+    }
+
+    private static File getShareDirectory(Context context) throws IOException {
+        File shareDirectory = new File(context.getCacheDir(), SHARE_CACHE_DIRECTORY);
+        if (!shareDirectory.exists() && !shareDirectory.mkdirs() && !shareDirectory.isDirectory()) {
+            throw new IOException("Unable to create share directory");
+        }
+        return shareDirectory;
+    }
+
+    private static void cleanupStaleShareFiles(File shareDirectory) {
+        File[] files = shareDirectory.listFiles();
+        if (files == null) {
+            return;
+        }
+        long cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L;
+        for (File file : files) {
+            if (file.isFile() && file.lastModified() < cutoff && !file.delete()) {
+                Log.w(LOG_TAG, "Unable to delete stale share file: " + file.getName());
+            }
+        }
+    }
+
+    private static void measureAndLayoutCaptureView(WebView view, int width, int height) {
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+        );
+        view.layout(0, 0, width, height);
+    }
+
     private void resolveAndRelease(PluginCall call, JSObject result) {
         if (call == null) {
             return;
@@ -718,6 +1098,20 @@ public class MarivellNativePlugin extends Plugin {
         }
         if (!name.toLowerCase(Locale.US).endsWith(".png")) {
             name += ".png";
+        }
+        return name;
+    }
+
+    private static String safeFileBaseName(String title, String fallback) {
+        String name = title == null ? "" : title.trim();
+        name = name.replace('\\', '/');
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        name = name.replaceAll("[\\x00-\\x1f<>:\"/\\\\|?*]", "_");
+        if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
+            return fallback;
         }
         return name;
     }

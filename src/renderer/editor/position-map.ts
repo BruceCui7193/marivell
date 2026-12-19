@@ -182,6 +182,13 @@ function splitSourceLines(source: string): SourceLine[] {
   return lines;
 }
 
+function getTopLevelUnorderedListKind(line: string): 'task' | 'bullet' | null {
+  if (!/^ {0,1}[-+*][ \t]+/.test(line)) {
+    return null;
+  }
+  return /^ {0,1}[-+*][ \t]+\[[ xX]\](?:[ \t]|$)/.test(line) ? 'task' : 'bullet';
+}
+
 export function getSourceBlockSpans(source: string): SourceBlockSpan[] {
   const lines = splitSourceLines(source);
   const spans: SourceBlockSpan[] = [];
@@ -228,12 +235,22 @@ export function getSourceBlockSpans(source: string): SourceBlockSpan[] {
     }
 
     let kind: SourceBlockKind = 'paragraph';
+    let listRunKind: 'task' | 'bullet' | null = getTopLevelUnorderedListKind(
+      lines[index]!.text,
+    );
     while (index < lines.length && !isBlankLine(lines[index]!.text)) {
-      const fence = getFenceInfo(lines[index]!.text);
+      const currentText = lines[index]!.text;
+      const fence = getFenceInfo(currentText);
       if (fence) {
         break;
       }
-      const lineType = lineKind(lines[index]!.text);
+      if (index > startIndex && listRunKind !== null) {
+        const nextListKind = getTopLevelUnorderedListKind(currentText);
+        if (nextListKind !== null && nextListKind !== listRunKind) {
+          break;
+        }
+      }
+      const lineType = lineKind(currentText);
       if (lineType === 'heading') {
         kind = 'heading';
       } else if (lineType === 'other') {
@@ -363,10 +380,10 @@ export function sourceOffsetToPmPosWithAnchors(
   );
   const markedBlock = insertSelectionMarkersIntoMarkdown(blockText, relative, relative);
   const fragment = parseMarkdownFragment(markedBlock);
-  const miniDoc: JSONContent = {
+  const miniDoc: JSONContent = normalizeTopLevelContent({
     type: 'doc',
     content: fragment,
-  };
+  });
   const markerPos = locateMarkerInJson(miniDoc, 0, true);
   if (markerPos === null) {
     return null;

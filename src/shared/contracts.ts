@@ -161,6 +161,10 @@ export interface MarkdownEditorApi {
   exportClipboardDebug: () => Promise<string | null>;
   exportAsPdf: (payload: ExportDocumentPayload) => Promise<boolean>;
   exportAsImage: (payload: ExportDocumentPayload) => Promise<boolean>;
+  shareDocument?: (
+    payload: ExportDocumentPayload & { format?: 'markdown' | 'html' },
+  ) => Promise<boolean>;
+  shareImage?: (payload: ExportDocumentPayload) => Promise<boolean>;
   exportWithPandoc: (
     payload: ExportDocumentPayload,
     format: PandocExportFormat,

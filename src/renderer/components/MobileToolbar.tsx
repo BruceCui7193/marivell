@@ -7,15 +7,25 @@ import {
   type ComponentProps,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
+import katex from 'katex';
 import type { JSONContent } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
 import type { Editor } from '@tiptap/react';
 import type { ThemeMode } from '@shared/contracts';
 import Icon from './icons';
 import { translate, useAppLanguage } from '../i18n';
+import {
+  DEFAULT_EDITOR_ZOOM,
+  EDITOR_ZOOM_STEP,
+  MAX_EDITOR_ZOOM,
+  MIN_EDITOR_ZOOM,
+  clampEditorZoom,
+} from '../settings';
 import {
   THEME_PALETTE_OPTIONS,
   type GlassEffect,
@@ -30,11 +40,17 @@ export interface MobileToolbarProps {
   stats?: { words: number; characters: number; lines: number };
   lastSavedAt?: number | null;
   sourceCursor?: { line: number; column: number } | null;
+  readOnly?: boolean;
+  sourceWordWrap?: boolean;
+  editorZoom?: number;
   theme: ThemeMode;
   sourceMode: boolean;
   sidebarVisible: boolean;
   searchVisible: boolean;
   onToggleSidebar: () => void;
+  onToggleReadOnly?: () => void;
+  onToggleSourceWordWrap?: () => void;
+  onSetEditorZoom?: (zoom: number) => void;
   onNewDocument?: () => void;
   onSave: () => void;
   onSaveAs: () => void;
@@ -47,6 +63,9 @@ export interface MobileToolbarProps {
   onInsertImage: () => void;
   onExportPdf: () => void;
   onExportImage: () => void;
+  onShareMarkdown?: () => void;
+  onShareHtml?: () => void;
+  onShareImage?: () => void;
   onOpenSettings: () => void;
   onSetTheme: (theme: ThemeMode) => void;
   themePalette?: ThemePalette;
@@ -62,6 +81,7 @@ type ToolbarPressEvent =
 
 interface MobileActionButtonProps {
   icon?: IconName;
+  customIcon?: ReactNode;
   badgeText?: string;
   label: string;
   onClick: () => void;
@@ -81,6 +101,148 @@ interface MobileSourceInsert {
   suffix?: string;
   labelKey: string;
   icon: IconName;
+}
+
+interface LatexQuickSymbol {
+  id: string;
+  label: string;
+  previewTex: string;
+  prefix: string;
+  suffix?: string;
+  cursorOffset?: number;
+  separatorAfter?: boolean;
+}
+
+const LATEX_QUICK_SYMBOLS: LatexQuickSymbol[] = [
+  { id: 'frac', label: '\\frac', previewTex: '\\frac{\\scriptstyle\\square}{\\scriptstyle\\square}', prefix: '\\frac{', suffix: '}{}', cursorOffset: 6 },
+  { id: 'sup', label: 'x²', previewTex: 'x^{\\scriptstyle\\square}', prefix: '^{', suffix: '}', cursorOffset: 2 },
+  { id: 'sub', label: 'xₙ', previewTex: 'x_{\\scriptstyle\\square}', prefix: '_{', suffix: '}', cursorOffset: 2 },
+  { id: 'sqrt', label: '√', previewTex: '\\sqrt{\\scriptstyle\\square}', prefix: '\\sqrt{', suffix: '}', cursorOffset: 6 },
+  { id: 'sum', label: '∑', previewTex: '\\sum', prefix: '\\sum_{', suffix: '}^{}', cursorOffset: 6 },
+  { id: 'int', label: '∫', previewTex: '\\int', prefix: '\\int_{', suffix: '}^{}', cursorOffset: 6, separatorAfter: true },
+  { id: 'alpha', label: 'α', previewTex: '\\alpha', prefix: '\\alpha' },
+  { id: 'beta', label: 'β', previewTex: '\\beta', prefix: '\\beta' },
+  { id: 'pi', label: 'π', previewTex: '\\pi', prefix: '\\pi' },
+  { id: 'infty', label: '∞', previewTex: '\\infty', prefix: '\\infty', separatorAfter: true },
+  { id: 'le', label: '≤', previewTex: '\\le', prefix: '\\le ' },
+  { id: 'ge', label: '≥', previewTex: '\\ge', prefix: '\\ge ' },
+  { id: 'neq', label: '≠', previewTex: '\\neq', prefix: '\\neq ' },
+  { id: 'times', label: '×', previewTex: '\\times', prefix: '\\times ' },
+  { id: 'cdot', label: '·', previewTex: '\\cdot', prefix: '\\cdot ' },
+  { id: 'pm', label: '±', previewTex: '\\pm', prefix: '\\pm ' },
+  { id: 'to', label: '→', previewTex: '\\to', prefix: '\\to ', separatorAfter: true },
+  { id: 'parens', label: '( )', previewTex: '(\\,)', prefix: '\\left(', suffix: '\\right)', cursorOffset: 6 },
+  { id: 'braces', label: '{ }', previewTex: '\\{\\,\\}', prefix: '{', suffix: '}', cursorOffset: 1 },
+  { id: 'backslash', label: '\\', previewTex: '\\backslash', prefix: '\\' },
+];
+
+const LATEX_SYMBOL_HTML: Record<string, string> = Object.fromEntries(
+  LATEX_QUICK_SYMBOLS.map((item) => {
+    try {
+      return [
+        item.id,
+        katex.renderToString(item.previewTex, {
+          displayMode: false,
+          throwOnError: false,
+          output: 'html',
+          strict: 'ignore',
+        }),
+      ];
+    } catch {
+      return [item.id, item.label];
+    }
+  }),
+);
+
+function BlockMathIcon() {
+  return (
+    <span className="mobile-block-math-icon" aria-hidden="true">
+      <Icon name="math" />
+    </span>
+  );
+}
+
+function WordWrapIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      className="mobile-custom-icon"
+      fill="none"
+      height="18"
+      viewBox="0 0 20 20"
+      width="18"
+    >
+      <path
+        d="M3 5.2H17M3 10H13.6C15.3 10 16.6 11.15 16.6 12.7C16.6 14.25 15.3 15.4 13.6 15.4H10.6M3 15.4H7"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.35"
+      />
+      <path
+        d="M12.4 13.5L10.3 15.4L12.4 17.3"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.35"
+      />
+    </svg>
+  );
+}
+
+function renderLatexSymbolGlyph(item: LatexQuickSymbol): ReactNode {
+  return (
+    <span
+      aria-hidden="true"
+      className={clsx(
+        'mobile-latex-katex',
+        item.id === 'frac' && 'is-frac',
+        (item.id === 'sum' || item.id === 'int') && 'is-tall',
+      )}
+      dangerouslySetInnerHTML={{ __html: LATEX_SYMBOL_HTML[item.id] ?? item.label }}
+    />
+  );
+}
+
+function isSourceCursorInMath(textarea: HTMLTextAreaElement | null): boolean {
+  if (!textarea) {
+    return false;
+  }
+  const value = textarea.value;
+  const pos = textarea.selectionStart ?? 0;
+  const lineStart = value.lastIndexOf('\n', Math.max(0, pos - 1)) + 1;
+  const nextNl = value.indexOf('\n', pos);
+  const lineEnd = nextNl === -1 ? value.length : nextNl;
+  const beforeOnLine = value.slice(lineStart, pos);
+  const afterOnLine = value.slice(pos, lineEnd);
+
+  // Check inline $...$ on the current line (ignoring escaped \$ and $$).
+  const countSingleDollars = (segment: string): number => {
+    let count = 0;
+    for (let i = 0; i < segment.length; i += 1) {
+      if (segment[i] === '\\') {
+        i += 1;
+        continue;
+      }
+      if (segment[i] === '$') {
+        if (segment[i + 1] === '$') {
+          i += 1;
+          continue;
+        }
+        count += 1;
+      }
+    }
+    return count;
+  };
+  if (countSingleDollars(beforeOnLine) % 2 === 1 && countSingleDollars(afterOnLine) >= 1) {
+    return true;
+  }
+
+  // Check $$ block math in a bounded window around cursor (fast even on huge docs).
+  const windowStart = Math.max(0, pos - 4000);
+  const beforeWindow = value.slice(windowStart, pos);
+  const fenceMatches = beforeWindow.match(/(^|\n)\s*\$\$\s*(?=\n|$)/g);
+  return Boolean(fenceMatches && fenceMatches.length % 2 === 1);
 }
 
 interface TouchDragGesture {
@@ -228,6 +390,7 @@ function useEditorRevision(editor: Editor | null): number {
 
 function MobileActionButton({
   icon,
+  customIcon,
   badgeText,
   label,
   onClick,
@@ -246,7 +409,9 @@ function MobileActionButton({
       title={label}
       type="button"
     >
-      {badgeText ? (
+      {customIcon ? (
+        customIcon
+      ) : badgeText ? (
         <span className="mobile-toolbar-button__badge" aria-hidden="true">
           {badgeText}
         </span>
@@ -483,11 +648,17 @@ function MobileToolbar({
   stats,
   lastSavedAt,
   sourceCursor,
+  readOnly = false,
+  sourceWordWrap = false,
+  editorZoom = DEFAULT_EDITOR_ZOOM,
   theme,
   sourceMode,
   sidebarVisible,
   searchVisible,
   onToggleSidebar,
+  onToggleReadOnly,
+  onToggleSourceWordWrap,
+  onSetEditorZoom,
   onNewDocument,
   onSave,
   onSaveAs,
@@ -500,6 +671,9 @@ function MobileToolbar({
   onInsertImage,
   onExportPdf,
   onExportImage,
+  onShareMarkdown,
+  onShareHtml,
+  onShareImage,
   onOpenSettings,
   onSetTheme,
   themePalette,
@@ -1091,6 +1265,60 @@ function MobileToolbar({
     }
   };
 
+  const insertLatexSymbol = (item: LatexQuickSymbol) => {
+    if (readOnly) {
+      return;
+    }
+    const prefix = item.prefix;
+    const suffix = item.suffix ?? '';
+
+    if (sourceMode) {
+      const sourceTextarea = getSourceTextarea();
+      if (!sourceTextarea) {
+        return;
+      }
+      const start = sourceTextarea.selectionStart ?? 0;
+      const end = sourceTextarea.selectionEnd ?? start;
+      const value = sourceTextarea.value;
+      const selected = value.slice(start, end);
+      const insertion = `${prefix}${selected}${suffix}`;
+      const expectedValue = `${value.slice(0, start)}${insertion}${value.slice(end)}`;
+      sourceTextarea.focus();
+      sourceTextarea.setSelectionRange(start, end);
+      const inserted =
+        typeof document.execCommand === 'function' &&
+        document.execCommand('insertText', false, insertion) &&
+        sourceTextarea.value === expectedValue;
+      if (!inserted) {
+        const valueSetter = Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          'value',
+        )?.set;
+        valueSetter?.call(sourceTextarea, expectedValue);
+        sourceTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      const nextCursor = selected
+        ? start + prefix.length + selected.length
+        : start + (item.cursorOffset ?? prefix.length);
+      sourceTextarea.setSelectionRange(nextCursor, nextCursor);
+      return;
+    }
+
+    if (!editor || editor.isDestroyed) {
+      return;
+    }
+    const { from, to } = editor.state.selection;
+    const selected = editor.state.doc.textBetween(from, to, '');
+    const text = `${prefix}${selected}${suffix}`;
+    const tr = editor.state.tr.insertText(text, from, to);
+    const nextPos = selected
+      ? from + prefix.length + selected.length
+      : from + (item.cursorOffset ?? prefix.length);
+    tr.setSelection(TextSelection.create(tr.doc, Math.min(nextPos, tr.doc.content.size)));
+    editor.view.dispatch(tr.scrollIntoView());
+    editor.view.focus();
+  };
+
   const readMinutes = Math.max(1, Math.ceil((stats?.words ?? 0) / 300));
   const saveStatusText = dirty
     ? translate('unsaved')
@@ -1223,6 +1451,49 @@ function MobileToolbar({
                   <span>{translate('goToLine')}</span>
                 </button>
               ) : null}
+              {sourceMode && onToggleSourceWordWrap ? (
+                <button
+                  aria-pressed={sourceWordWrap}
+                  className={clsx('mobile-sheet-row', sourceWordWrap && 'is-active')}
+                  onClick={() => runSheetAction(onToggleSourceWordWrap)}
+                  type="button"
+                >
+                  <Icon name="source" />
+                  <span>{translate('sourceWordWrap')}</span>
+                </button>
+              ) : null}
+              {onToggleReadOnly ? (
+                <button
+                  aria-pressed={readOnly}
+                  className={clsx('mobile-sheet-row', readOnly && 'is-active')}
+                  onClick={() => runSheetAction(onToggleReadOnly)}
+                  type="button"
+                >
+                  <svg
+                    aria-hidden="true"
+                    fill="none"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    width="20"
+                  >
+                    <path
+                      d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z"
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.8"
+                    />
+                    <circle
+                      cx="12"
+                      cy="12"
+                      r="3"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                    />
+                  </svg>
+                  <span>{readOnly ? translate('readingModeOn') : translate('readingModeOff')}</span>
+                </button>
+              ) : null}
               <button
                 className="mobile-sheet-row"
                 onClick={() => runSheetAction(onExportPdf)}
@@ -1239,6 +1510,36 @@ function MobileToolbar({
                 <Icon name="image" />
                 <span>{labels.exportImage}</span>
               </button>
+              {onShareMarkdown ? (
+                <button
+                  className="mobile-sheet-row"
+                  onClick={() => runSheetAction(onShareMarkdown)}
+                  type="button"
+                >
+                  <Icon name="link" />
+                  <span>{translate('shareMarkdown')}</span>
+                </button>
+              ) : null}
+              {onShareHtml ? (
+                <button
+                  className="mobile-sheet-row"
+                  onClick={() => runSheetAction(onShareHtml)}
+                  type="button"
+                >
+                  <Icon name="source" />
+                  <span>{translate('shareHtml')}</span>
+                </button>
+              ) : null}
+              {onShareImage ? (
+                <button
+                  className="mobile-sheet-row"
+                  onClick={() => runSheetAction(onShareImage)}
+                  type="button"
+                >
+                  <Icon name="image" />
+                  <span>{translate('shareImage')}</span>
+                </button>
+              ) : null}
               <button
                 className="mobile-sheet-row"
                 onClick={() => runSheetAction(onOpenSettings)}
@@ -1248,6 +1549,40 @@ function MobileToolbar({
                 <span>{labels.settings}</span>
               </button>
             </div>
+
+            {onSetEditorZoom ? (
+              <div className="mobile-zoom-row" role="group" aria-label={translate('editorFontSize')}>
+                <span className="mobile-zoom-row__label">{translate('editorFontSize')}</span>
+                <div className="mobile-zoom-row__controls">
+                  <button
+                    aria-label={translate('zoomOut')}
+                    className="mobile-zoom-row__button"
+                    disabled={editorZoom <= MIN_EDITOR_ZOOM}
+                    onClick={() => onSetEditorZoom(clampEditorZoom(editorZoom - EDITOR_ZOOM_STEP))}
+                    type="button"
+                  >
+                    A-
+                  </button>
+                  <button
+                    aria-label={translate('zoomReset')}
+                    className="mobile-zoom-row__value"
+                    onClick={() => onSetEditorZoom(DEFAULT_EDITOR_ZOOM)}
+                    type="button"
+                  >
+                    {editorZoom}%
+                  </button>
+                  <button
+                    aria-label={translate('zoomIn')}
+                    className="mobile-zoom-row__button"
+                    disabled={editorZoom >= MAX_EDITOR_ZOOM}
+                    onClick={() => onSetEditorZoom(clampEditorZoom(editorZoom + EDITOR_ZOOM_STEP))}
+                    type="button"
+                  >
+                    A+
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
             <div className="mobile-theme-modes" role="group" aria-label={labels.theme}>
               <button
@@ -1630,6 +1965,11 @@ function MobileToolbar({
   const canUndo = editor?.can().undo() ?? false;
   const canRedo = editor?.can().redo() ?? false;
   const inTable = editor?.isActive('table') ?? false;
+  const inMathContext =
+    !readOnly &&
+    (sourceMode
+      ? isSourceCursorInMath(getSourceTextarea())
+      : editor?.state.selection.$from.parent.type.name === 'inlineMath');
 
   const visualActions = (
     <>
@@ -1724,7 +2064,7 @@ function MobileToolbar({
         disabled={!editor}
       />
       <MobileActionButton
-        badgeText="$$"
+        customIcon={<BlockMathIcon />}
         label={translate('blockMath')}
         onClick={() => visualChain(true)?.insertMathBlock().run()}
         disabled={!editor}
@@ -1817,10 +2157,18 @@ function MobileToolbar({
           onClick={onGoToLine}
         />
       ) : null}
+      {onToggleSourceWordWrap ? (
+        <MobileActionButton
+          active={sourceWordWrap}
+          customIcon={<WordWrapIcon />}
+          label={translate('sourceWordWrap')}
+          onClick={onToggleSourceWordWrap}
+        />
+      ) : null}
       <span className="mobile-format-bar__separator" aria-hidden="true" />
       {SOURCE_MARKDOWN_INSERTS.map((insert) => (
         <MobileActionButton
-          badgeText={insert.labelKey === 'blockMath' ? '$$' : undefined}
+          customIcon={insert.labelKey === 'blockMath' ? <BlockMathIcon /> : undefined}
           icon={insert.labelKey === 'blockMath' ? undefined : insert.icon}
           key={insert.labelKey}
           label={translate(insert.labelKey)}
@@ -1860,6 +2208,18 @@ function MobileToolbar({
         </div>
 
         <div className="mobile-header__actions">
+          {readOnly && onToggleReadOnly ? (
+            <button
+              aria-label={translate('readingModeOn')}
+              aria-pressed={true}
+              className="mobile-header__reading-pill"
+              onClick={onToggleReadOnly}
+              title={translate('readingModeOn')}
+              type="button"
+            >
+              {translate('readingMode')}
+            </button>
+          ) : null}
           <button
             aria-label={labels.save}
             className={clsx('mobile-header__button', savePulse && 'is-saved-pulse')}
@@ -1894,43 +2254,74 @@ function MobileToolbar({
 
       </header>
 
-      <div className="mobile-format-bar" role="toolbar" aria-label={translate('textStyle')}>
-        <div className="mobile-format-bar__scroller">
-          {sourceMode ? sourceActions : visualActions}
-        </div>
+      {!readOnly && inMathContext ? (
         <div
-          className={clsx(
-            'mobile-format-bar__dismiss-wrap',
-            keyboardOpen && 'is-visible',
-          )}
+          className="mobile-latex-bar"
+          role="toolbar"
+          aria-label={translate('latexSymbols')}
         >
-          <button
-            aria-label={hideKeyboardLabel}
-            className="mobile-format-bar__keyboard"
-            onClick={hideKeyboard}
-            onMouseDown={preventEditorBlur}
-            tabIndex={keyboardOpen ? 0 : -1}
-            title={hideKeyboardLabel}
-            type="button"
-          >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              height="20"
-              viewBox="0 0 20 20"
-              width="20"
-            >
-              <path
-                d="M5 7.5L10 12.5L15 7.5"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-              />
-            </svg>
-          </button>
+          <div className="mobile-latex-bar__scroller">
+            {LATEX_QUICK_SYMBOLS.map((item) => (
+              <span className="mobile-latex-bar__item" key={item.id}>
+                <button
+                  aria-label={item.label}
+                  className="mobile-latex-chip"
+                  onClick={() => insertLatexSymbol(item)}
+                  onMouseDown={preventEditorBlur}
+                  onPointerDown={preventEditorBlur}
+                  title={item.label}
+                  type="button"
+                >
+                  {renderLatexSymbolGlyph(item)}
+                </button>
+                {item.separatorAfter ? (
+                  <span className="mobile-latex-bar__separator" aria-hidden="true" />
+                ) : null}
+              </span>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
+
+      {!readOnly ? (
+        <div className="mobile-format-bar" role="toolbar" aria-label={translate('textStyle')}>
+          <div className="mobile-format-bar__scroller">
+            {sourceMode ? sourceActions : visualActions}
+          </div>
+          <div
+            className={clsx(
+              'mobile-format-bar__dismiss-wrap',
+              keyboardOpen && 'is-visible',
+            )}
+          >
+            <button
+              aria-label={hideKeyboardLabel}
+              className="mobile-format-bar__keyboard"
+              onClick={hideKeyboard}
+              onMouseDown={preventEditorBlur}
+              tabIndex={keyboardOpen ? 0 : -1}
+              title={hideKeyboardLabel}
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill="none"
+                height="20"
+                viewBox="0 0 20 20"
+                width="20"
+              >
+                <path
+                  d="M5 7.5L10 12.5L15 7.5"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2"
+                />
+              </svg>
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {moreSheet}
       {linkSheet}

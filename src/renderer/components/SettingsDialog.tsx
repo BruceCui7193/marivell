@@ -5,10 +5,13 @@ import type { AppInfo, ThemeMode, UpdateCheckResult } from '@shared/contracts';
 import { GLASS_EFFECT_OPTIONS, THEME_PALETTE_OPTIONS, type GlassEffect, type ThemePalette } from '../theme';
 import {
   DEFAULT_CUSTOM_COLORS,
+  DEFAULT_EDITOR_ZOOM,
   DEFAULT_FROSTED_GLASS,
   DEFAULT_GLASS_CUSTOMIZATION,
   DEFAULT_GRADIENT,
   DEFAULT_LIQUID_GLASS,
+  MAX_EDITOR_ZOOM,
+  MIN_EDITOR_ZOOM,
   hexToRgb,
   isHexColor,
   rgbToHex,
@@ -34,6 +37,8 @@ interface SettingsDialogProps {
   liquidGlass: LiquidGlassSettings;
   glassCustomization: GlassCustomizationSettings;
   gradient: GradientSettings;
+  editorZoom?: number;
+  sourceWordWrap?: boolean;
   onSetTheme: (theme: ThemeMode) => void;
   onSetThemePalette: (palette: ThemePalette) => void;
   onSetGlassEffect: (effect: GlassEffect) => void;
@@ -43,6 +48,8 @@ interface SettingsDialogProps {
   onSetLiquidGlass: (settings: LiquidGlassSettings) => void;
   onSetGlassCustomization: (settings: GlassCustomizationSettings) => void;
   onSetGradient: (settings: GradientSettings) => void;
+  onSetEditorZoom?: (zoom: number) => void;
+  onSetSourceWordWrap?: (enabled: boolean) => void;
 }
 
 interface ColorFieldProps {
@@ -190,6 +197,8 @@ export default function SettingsDialog({
   liquidGlass,
   glassCustomization,
   gradient,
+  editorZoom = DEFAULT_EDITOR_ZOOM,
+  sourceWordWrap = false,
   onSetTheme,
   onSetThemePalette,
   onSetGlassEffect,
@@ -199,6 +208,8 @@ export default function SettingsDialog({
   onSetLiquidGlass,
   onSetGlassCustomization,
   onSetGradient,
+  onSetEditorZoom,
+  onSetSourceWordWrap,
 }: SettingsDialogProps) {
   const appLanguage = useAppLanguage();
   const entered = useMountedEnter(true);
@@ -296,35 +307,77 @@ export default function SettingsDialog({
 
           <div className="settings-dialog__content">
             {tab === 'general' ? (
-              <section className="settings-section">
-                <h3 className="settings-section__title">{translate('language')}</h3>
-                <div className="settings-language-grid" role="radiogroup" aria-label={translate('language')}>
-                  {LANGUAGE_OPTIONS.map((option) => {
-                    const active = appLanguage === option.id;
-                    return (
-                      <button
-                        aria-checked={active}
-                        className={clsx('settings-language-card', active && 'is-active')}
-                        key={option.id}
-                        onClick={() => setAppLanguage(option.id)}
-                        role="radio"
-                        type="button"
-                      >
-                        <span className="settings-language-card__badge" aria-hidden="true">
-                          {option.badge}
-                        </span>
-                        <span className="settings-language-card__meta">
-                          <span className="settings-language-card__title">{option.label}</span>
-                          <span className="settings-language-card__sub">{option.sublabel}</span>
-                        </span>
-                        <span className="settings-language-card__check">
-                          {active ? <CheckMark /> : null}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
+              <>
+                <section className="settings-section">
+                  <h3 className="settings-section__title">{translate('language')}</h3>
+                  <div className="settings-language-grid" role="radiogroup" aria-label={translate('language')}>
+                    {LANGUAGE_OPTIONS.map((option) => {
+                      const active = appLanguage === option.id;
+                      return (
+                        <button
+                          aria-checked={active}
+                          className={clsx('settings-language-card', active && 'is-active')}
+                          key={option.id}
+                          onClick={() => setAppLanguage(option.id)}
+                          role="radio"
+                          type="button"
+                        >
+                          <span className="settings-language-card__badge" aria-hidden="true">
+                            {option.badge}
+                          </span>
+                          <span className="settings-language-card__meta">
+                            <span className="settings-language-card__title">{option.label}</span>
+                            <span className="settings-language-card__sub">{option.sublabel}</span>
+                          </span>
+                          <span className="settings-language-card__check">
+                            {active ? <CheckMark /> : null}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {onSetEditorZoom ? (
+                  <section className="settings-section">
+                    <div className="settings-section__header">
+                      <h3 className="settings-section__title">{translate('editorFontSize')}</h3>
+                      {editorZoom !== DEFAULT_EDITOR_ZOOM ? (
+                        <button
+                          className="settings-button settings-button--compact"
+                          onClick={() => onSetEditorZoom(DEFAULT_EDITOR_ZOOM)}
+                          type="button"
+                        >
+                          {translate('zoomReset')}
+                        </button>
+                      ) : null}
+                    </div>
+                    <NumberSlider
+                      label={translate('editorFontSize')}
+                      max={MAX_EDITOR_ZOOM}
+                      min={MIN_EDITOR_ZOOM}
+                      onChange={onSetEditorZoom}
+                      step={5}
+                      suffix="%"
+                      value={editorZoom}
+                    />
+                  </section>
+                ) : null}
+
+                {onSetSourceWordWrap ? (
+                  <section className="settings-section">
+                    <h3 className="settings-section__title">{translate('source')}</h3>
+                    <label className="settings-toggle">
+                      <input
+                        checked={sourceWordWrap}
+                        onChange={(event) => onSetSourceWordWrap(event.target.checked)}
+                        type="checkbox"
+                      />
+                      <span>{translate('sourceWordWrap')}</span>
+                    </label>
+                  </section>
+                ) : null}
+              </>
             ) : null}
 
             {tab === 'appearance' ? (

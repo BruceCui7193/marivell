@@ -1438,6 +1438,89 @@
   line-height: 1.6;
 }
 
+.sidebar__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-border) 75%, transparent);
+}
+
+.sidebar__section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.sidebar__section-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ui-text-soft);
+}
+
+.sidebar__section-action {
+  border: none;
+  background: transparent;
+  color: var(--ui-text-soft);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.sidebar__section-action:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+.sidebar__recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.recent-file-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.recent-file-row .file-item--recent {
+  padding-right: 34px;
+}
+
+.recent-file-row__remove {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-text-soft);
+  font-size: 15px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.65;
+  cursor: pointer;
+}
+
+.recent-file-row__remove:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--ui-border) 55%, transparent);
+  color: var(--ui-text);
+}
+
 .file-item,
 .outline-item {
   width: 100%;
@@ -1750,7 +1833,7 @@
 
 .editor-surface {
   font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
-  font-size: 18px;
+  font-size: calc(18px * var(--editor-font-scale, 1));
   line-height: 1.78;
   color: var(--ui-text);
   min-height: calc(100vh - 250px);
@@ -3196,9 +3279,13 @@
   contain: layout style;
   font-family: "Cascadia Code", "JetBrains Mono", "SF Mono", "Fira Code",
     "Sarasa Mono SC", "Segoe UI", "Microsoft YaHei UI", ui-monospace, monospace;
-  font-size: 14px;
+  font-size: calc(14px * var(--editor-font-scale, 1));
   line-height: 1.7;
   tab-size: 2;
+}
+
+.source-editor[data-word-wrap='true'] {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .source-editor__gutter {
@@ -3236,12 +3323,31 @@
   opacity: 0.78;
 }
 
+.source-editor__line-no.is-active {
+  color: var(--ui-accent);
+  font-weight: 700;
+  opacity: 1;
+}
+
 .source-editor__stage {
   position: relative;
   min-width: 0;
   min-height: 0;
   height: 100%;
   overflow: hidden;
+}
+
+.source-editor__active-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--ui-accent) 8%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--ui-accent) 12%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-accent) 12%, transparent);
+  will-change: transform;
 }
 
 .source-editor__highlight,
@@ -3276,6 +3382,19 @@
   vertical-align: top;
   transform-origin: 0 0;
   will-change: auto;
+}
+
+.source-editor[data-word-wrap='true'] .source-editor__highlight,
+.source-editor[data-word-wrap='true'] .source-editor__input {
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+
+.source-editor[data-word-wrap='true'] .source-editor__highlight-content {
+  display: block;
+  width: 100%;
+  min-width: 0;
 }
 
 .source-editor__input {
@@ -4604,6 +4723,45 @@
   color: var(--ui-accent);
   font-size: 12px;
   font-weight: 600;
+}
+
+.status-bar__pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--ui-border) 80%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-text-soft);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.status-bar__pill:hover {
+  border-color: color-mix(in srgb, var(--ui-accent) 36%, var(--ui-border));
+  color: var(--ui-text);
+}
+
+.status-bar__pill.is-active {
+  border-color: color-mix(in srgb, var(--ui-accent) 44%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-accent) 14%, transparent);
+  color: var(--ui-accent);
+}
+
+.settings-section__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-button--compact {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
 }
 
 .status-bar__title {

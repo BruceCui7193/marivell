@@ -56,9 +56,18 @@ export interface VirtualViewportScanStats {
 }
 
 export const VIRTUAL_ACTIVATION_BATCH_SIZE = 24;
+const MOBILE_VIRTUAL_ACTIVATION_BATCH_SIZE = 8;
+const MOBILE_VIRTUAL_ACTIVATION_BUDGET_MS = 8;
 const HYDRATION_BATCH_SIZE = 128;
 const IO_HYDRATION_PRIORITY = 10;
 const DEFAULT_IO_OBSERVATION_LIMIT = 1000;
+
+function isMobileVirtualizationMode(): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    document.documentElement?.dataset?.mobileLayout === 'true'
+  );
+}
 
 const virtualNodes = new Map<string, VirtualNodeRegistration>();
 const virtualNodesByPositionDirty = new Set<string>();
@@ -407,9 +416,22 @@ function flushPendingActivations(): void {
   }
 
   const anchor = scrollAnchorProvider?.capture() ?? null;
+  const mobileMode = isMobileVirtualizationMode();
+  const batchSize = mobileMode
+    ? MOBILE_VIRTUAL_ACTIVATION_BATCH_SIZE
+    : VIRTUAL_ACTIVATION_BATCH_SIZE;
+  const flushStart = mobileMode ? performance.now() : 0;
+  let flushedCount = 0;
   try {
-    const ids = Array.from(pendingActivations.keys()).slice(0, VIRTUAL_ACTIVATION_BATCH_SIZE);
+    const ids = Array.from(pendingActivations.keys()).slice(0, batchSize);
     for (const id of ids) {
+      if (
+        mobileMode &&
+        flushedCount >= 2 &&
+        performance.now() - flushStart >= MOBILE_VIRTUAL_ACTIVATION_BUDGET_MS
+      ) {
+        break;
+      }
       const pending = pendingActivations.get(id);
       pendingActivations.delete(id);
       if (!pending || pending.isActive()) {
@@ -422,6 +444,7 @@ function flushPendingActivations(): void {
         registration.state = 'active';
       }
       pending.activate();
+      flushedCount += 1;
     }
   } finally {
     if (anchor !== null) {
@@ -582,7 +605,9 @@ function getVirtualNodeObserver(rootElement?: HTMLElement | null): IntersectionO
       (typeof window !== 'undefined'
         ? window.innerHeight || document.documentElement.clientHeight || 800
         : 800);
-    const rootMargin = Math.max(10_000, Math.ceil(viewportHeight * 10));
+    const rootMargin = isMobileVirtualizationMode()
+      ? Math.max(1800, Math.ceil(viewportHeight * 2.5))
+      : Math.max(10_000, Math.ceil(viewportHeight * 10));
     virtualNodeObserver = new IntersectionObserver((entries) => {
       processPlaceholderIoEntries(entries);
     }, {

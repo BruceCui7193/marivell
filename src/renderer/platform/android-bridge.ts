@@ -27,6 +27,13 @@ import type {
   WindowDocumentState,
 } from '@shared/contracts';
 
+import {
+  DEFAULT_EDITOR_ZOOM,
+  EDITOR_ZOOM_STEP,
+  loadEditorZoom,
+  saveEditorZoom,
+} from '../settings';
+
 interface NativeDocumentResult {
   cancelled?: boolean;
   path?: string;
@@ -81,6 +88,17 @@ export interface MarivellNativePlugin {
     html?: string;
     title: string;
   }): Promise<{ exported: boolean; path?: string }>;
+  shareDocument(options: {
+    title?: string;
+    markdown?: string;
+    html?: string;
+    format?: 'markdown' | 'html';
+  }): Promise<{ shared?: boolean; path?: string }>;
+  shareImage(options: {
+    base64?: string;
+    html?: string;
+    title?: string;
+  }): Promise<{ shared?: boolean; path?: string }>;
   getAppInfo(): Promise<AppInfo>;
   setTheme(options: { theme: ThemeMode }): Promise<void>;
   getInitialDocument(): Promise<{ document: OpenedDocument | null }>;
@@ -526,6 +544,46 @@ export function createAndroidMarkdownEditorApi(): MarkdownEditorApi {
       }
     },
 
+    shareDocument: async (
+      payload: ExportDocumentPayload & { format?: 'markdown' | 'html' },
+    ) => {
+      const format = payload.format === 'html' ? 'html' : 'markdown';
+      emitExportStatus({
+        active: true,
+        message: format === 'html' ? 'HTML...' : 'Markdown...',
+      });
+      try {
+        const html = format === 'html' ? buildExportHtmlSnapshot(payload) : '';
+        const result = await MarivellNative.shareDocument({
+          title: payload.title,
+          markdown: payload.markdown,
+          html,
+          format,
+        });
+        return Boolean(result.shared ?? true);
+      } catch {
+        return false;
+      } finally {
+        emitExportStatus({ active: false, message: '' });
+      }
+    },
+
+    shareImage: async (payload: ExportDocumentPayload) => {
+      emitExportStatus({ active: true, message: 'Image...' });
+      try {
+        const html = buildExportHtmlSnapshot(payload);
+        const result = await MarivellNative.shareImage({
+          html,
+          title: payload.title,
+        });
+        return Boolean(result.shared ?? true);
+      } catch {
+        return false;
+      } finally {
+        emitExportStatus({ active: false, message: '' });
+      }
+    },
+
     exportWithPandoc: async (
       _payload: ExportDocumentPayload,
       _format: PandocExportFormat,
@@ -619,11 +677,26 @@ export function createAndroidMarkdownEditorApi(): MarkdownEditorApi {
     setTheme: async (theme: ThemeMode) =>
       MarivellNative.setTheme({ theme }),
 
-    zoomIn: () => Promise.resolve(),
+    zoomIn: async () => {
+      const next = saveEditorZoom(loadEditorZoom() + EDITOR_ZOOM_STEP);
+      window.dispatchEvent(
+        new CustomEvent('marivell:editor-zoom-change', { detail: next }),
+      );
+    },
 
-    zoomOut: () => Promise.resolve(),
+    zoomOut: async () => {
+      const next = saveEditorZoom(loadEditorZoom() - EDITOR_ZOOM_STEP);
+      window.dispatchEvent(
+        new CustomEvent('marivell:editor-zoom-change', { detail: next }),
+      );
+    },
 
-    zoomReset: () => Promise.resolve(),
+    zoomReset: async () => {
+      const next = saveEditorZoom(DEFAULT_EDITOR_ZOOM);
+      window.dispatchEvent(
+        new CustomEvent('marivell:editor-zoom-change', { detail: next }),
+      );
+    },
 
     setWindowDirty: (_dirty: boolean) => Promise.resolve(),
 

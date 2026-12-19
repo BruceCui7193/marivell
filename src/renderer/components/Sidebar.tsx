@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import type { FolderEntry } from '@shared/contracts';
 import type { OutlineItem } from '../utils/document';
 import { formatFolderDate } from '../utils/document';
+import type { RecentFileEntry } from '../utils/recent-files';
 import { translate, useAppLanguage } from '../i18n';
 
 type SidebarTab = 'files' | 'outline';
@@ -50,10 +51,13 @@ interface SidebarProps {
   currentFilePath: string | null;
   folderPath: string | null;
   folderEntries: FolderEntry[];
+  recentFiles?: RecentFileEntry[];
   outline: OutlineItem[];
   onSelectTab: (tab: SidebarTab) => void;
   onOpenFolder: () => void;
   onOpenFile: (filePath: string) => void;
+  onClearRecentFiles?: () => void;
+  onRemoveRecentFile?: (filePath: string) => void;
   onNavigateOutline: (index: number) => void;
   onCloseMobileDrawer?: () => void;
 }
@@ -64,10 +68,13 @@ export default function Sidebar({
   currentFilePath,
   folderPath,
   folderEntries,
+  recentFiles = [],
   outline,
   onSelectTab,
   onOpenFolder,
   onOpenFile,
+  onClearRecentFiles,
+  onRemoveRecentFile,
   onNavigateOutline,
   onCloseMobileDrawer,
 }: SidebarProps) {
@@ -261,6 +268,69 @@ export default function Sidebar({
           ) : null}
 
           <div className="sidebar__list">
+            {recentFiles.length > 0 ? (
+              <div className="sidebar__section">
+                <div className="sidebar__section-header">
+                  <span className="sidebar__section-title">{translate('recentFiles')}</span>
+                  {onClearRecentFiles ? (
+                    <button
+                      className="sidebar__section-action"
+                      onClick={onClearRecentFiles}
+                      type="button"
+                    >
+                      {translate('clearRecent')}
+                    </button>
+                  ) : null}
+                </div>
+                <div className="sidebar__recent-list">
+                  {recentFiles.map((entry) => {
+                    const displayPath = formatDisplayPath(entry.path);
+                    return (
+                      <div
+                        className={clsx(
+                          'recent-file-row',
+                          currentFilePath === entry.path && 'is-active',
+                        )}
+                        key={entry.path}
+                      >
+                        <button
+                          className={clsx(
+                            'file-item',
+                            'file-item--recent',
+                            currentFilePath === entry.path && 'is-active',
+                          )}
+                          onClick={() => onOpenFile(entry.path)}
+                          type="button"
+                        >
+                          <div className="file-item__meta">
+                            <span className="file-item__kind">{translate('recentFiles')}</span>
+                            <span className="file-item__date">
+                              {formatFolderDate(entry.openedAt, appLanguage)}
+                            </span>
+                          </div>
+                          <div className="file-item__title">{entry.title}</div>
+                          <div className="file-item__path">{displayPath}</div>
+                        </button>
+                        {onRemoveRecentFile ? (
+                          <button
+                            aria-label={`${translate('close')} ${entry.title}`}
+                            className="recent-file-row__remove"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onRemoveRecentFile(entry.path);
+                            }}
+                            type="button"
+                          >
+                            ×
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             {folderEntries.length > 0 ? (
               folderEntries.map((entry) => {
                 const displayPath = formatDisplayPath(entry.path);
@@ -280,11 +350,11 @@ export default function Sidebar({
                   </button>
                 );
               })
-            ) : (
+            ) : recentFiles.length === 0 ? (
               <div className="sidebar__empty">
                 {translate('sidebarFolderEmpty')}
               </div>
-            )}
+            ) : null}
           </div>
         </div>
       ) : (

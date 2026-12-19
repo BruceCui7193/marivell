@@ -160,3 +160,56 @@ export function resolveCustomColorsEnabled(persistedEnabled: string | null): boo
 export function saveCustomColorsEnabled(enabled: boolean): void {
   localStorage.setItem('markdown-editor-custom-colors-enabled', enabled ? '1' : '0');
 }
+
+export const MIN_EDITOR_ZOOM = 75;
+export const MAX_EDITOR_ZOOM = 150;
+export const DEFAULT_EDITOR_ZOOM = 100;
+export const EDITOR_ZOOM_STEP = 10;
+
+export const EDITOR_ZOOM_STORAGE_KEY = 'markdown-editor-zoom';
+export const SOURCE_WORD_WRAP_STORAGE_KEY = 'markdown-editor-source-word-wrap';
+
+export function clampEditorZoom(value: number): number {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_EDITOR_ZOOM;
+  }
+  return Math.max(MIN_EDITOR_ZOOM, Math.min(MAX_EDITOR_ZOOM, Math.round(value)));
+}
+
+export function loadEditorZoom(): number {
+  try {
+    const raw = localStorage.getItem(EDITOR_ZOOM_STORAGE_KEY);
+    if (!raw) {
+      return DEFAULT_EDITOR_ZOOM;
+    }
+    return clampEditorZoom(Number.parseInt(raw, 10));
+  } catch {
+    return DEFAULT_EDITOR_ZOOM;
+  }
+}
+
+export function saveEditorZoom(zoom: number): number {
+  const clamped = clampEditorZoom(zoom);
+  try {
+    localStorage.setItem(EDITOR_ZOOM_STORAGE_KEY, String(clamped));
+  } catch {
+    // ignore storage errors
+  }
+  return clamped;
+}
+
+export function loadSourceWordWrap(): boolean {
+  try {
+    return localStorage.getItem(SOURCE_WORD_WRAP_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveSourceWordWrap(enabled: boolean): void {
+  try {
+    localStorage.setItem(SOURCE_WORD_WRAP_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+}

@@ -53,6 +53,8 @@ interface SourceEditorProps {
   onCursorChange?: (info: SourceCursorInfo) => void;
   onContextMenu?: (event: React.MouseEvent<HTMLTextAreaElement>) => void;
   placeholder?: string;
+  wordWrap?: boolean;
+  readOnly?: boolean;
 }
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
@@ -246,7 +248,16 @@ export function getSourceEditorVisibleRange(
 }
 
 const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function SourceEditor(
-  { value, onChange, onSelect, onCursorChange, onContextMenu, placeholder },
+  {
+    value,
+    onChange,
+    onSelect,
+    onCursorChange,
+    onContextMenu,
+    placeholder,
+    wordWrap = false,
+    readOnly = false,
+  },
   forwardedRef,
 ) {
   const renderStart = performance.now();
@@ -254,6 +265,7 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const highlightRef = useRef<HTMLPreElement | null>(null);
   const highlightContentRef = useRef<HTMLSpanElement | null>(null);
+  const activeLineRef = useRef<HTMLDivElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
   const gutterWindowRef = useRef<HTMLDivElement | null>(null);
   const [visibleRange, setVisibleRange] = useState<SourceVisibleRange>(() =>
@@ -266,17 +278,22 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
     lineHeight: SOURCE_LINE_HEIGHT_PX,
     paddingTop: SOURCE_PADDING_TOP_PX,
   });
+  const [activeLine, setActiveLine] = useState(1);
   const [compositionActive, setCompositionActive] = useState(false);
   const sourceMetricsRef = useRef(sourceMetrics);
+  const activeLineValueRef = useRef(1);
   const lineCount = useMemo(
     () => profileSourceEditorPhase('source-count-lines', () => countSourceLines(value)),
     [value],
   );
   const safeVisibleRange = useMemo<SourceVisibleRange>(() => {
+    if (wordWrap) {
+      return { start: 0, endExclusive: lineCount };
+    }
     const endExclusive = Math.min(visibleRange.endExclusive, lineCount);
     const start = Math.min(visibleRange.start, Math.max(0, endExclusive - 1));
     return { start, endExclusive };
-  }, [lineCount, visibleRange]);
+  }, [lineCount, visibleRange, wordWrap]);
   const highlightHtml = useMemo(
     () => profileSourceEditorPhase(
       'source-visible-highlight',
@@ -289,12 +306,56 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
     [safeVisibleRange, value],
   );
   const visibleLineNumbers = useMemo(() => {
+    if (wordWrap) {
+      return [];
+    }
     const numbers: number[] = [];
     for (let line = safeVisibleRange.start; line < safeVisibleRange.endExclusive; line += 1) {
       numbers.push(line + 1);
     }
     return numbers;
-  }, [safeVisibleRange]);
+  }, [safeVisibleRange, wordWrap]);
+
+  const syncActiveLineOverlay = useCallback((line: number, scrollTop?: number) => {
+    const overlay = activeLineRef.current;
+    if (!overlay || wordWrap) {
+      return;
+    }
+    const textarea = textareaRef.current;
+    const currentScrollTop = scrollTop ?? textarea?.scrollTop ?? 0;
+    const { lineHeight, paddingTop } = sourceMetricsRef.current;
+    const top = paddingTop + Math.max(0, line - 1) * lineHeight - currentScrollTop;
+    overlay.style.height = `${lineHeight}px`;
+    overlay.style.transform = `translate3d(0, ${top}px, 0)`;
+  }, [wordWrap]);
+
+  const measureMetrics = useCallback((): SourceEditorMetrics => {
+    const textarea = textareaRef.current;
+    if (!textarea || typeof window === 'undefined') {
+      return sourceMetricsRef.current;
+    }
+    const computed = window.getComputedStyle(textarea);
+    const parsedLineHeight = Number.parseFloat(computed.lineHeight);
+    const parsedPaddingTop = Number.parseFloat(computed.paddingTop);
+    const nextMetrics: SourceEditorMetrics = {
+      lineHeight:
+        Number.isFinite(parsedLineHeight) && parsedLineHeight > 4
+          ? parsedLineHeight
+          : SOURCE_LINE_HEIGHT_PX,
+      paddingTop:
+        Number.isFinite(parsedPaddingTop) && parsedPaddingTop >= 0
+          ? parsedPaddingTop
+          : SOURCE_PADDING_TOP_PX,
+    };
+    if (
+      Math.abs(nextMetrics.lineHeight - sourceMetricsRef.current.lineHeight) > 0.05 ||
+      Math.abs(nextMetrics.paddingTop - sourceMetricsRef.current.paddingTop) > 0.05
+    ) {
+      sourceMetricsRef.current = nextMetrics;
+      setSourceMetrics(nextMetrics);
+    }
+    return sourceMetricsRef.current;
+  }, []);
 
   const applyGutterTransform = useCallback((scrollTop: number) => {
     const windowElement = gutterWindowRef.current;
@@ -308,10 +369,10 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
     if (!textarea) {
       return null;
     }
-    const nextMetrics: SourceEditorMetrics = {
-      lineHeight: SOURCE_LINE_HEIGHT_PX,
-      paddingTop: SOURCE_PADDING_TOP_PX,
-    };
+    if (wordWrap) {
+      return { start: 0, endExclusive: lineCount };
+    }
+    const nextMetrics = measureMetrics();
     const nextRange = getSourceEditorVisibleRange(
       lineCount,
       textarea.scrollTop,
@@ -324,7 +385,7 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
         : nextRange,
     );
     return nextRange;
-  }, [lineCount]);
+  }, [lineCount, measureMetrics, wordWrap]);
 
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
@@ -334,8 +395,24 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
   }, [value]);
 
   useLayoutEffect(() => {
+    measureMetrics();
     updateVirtualRange();
-  }, [updateVirtualRange]);
+    syncActiveLineOverlay(activeLineValueRef.current);
+  }, [measureMetrics, syncActiveLineOverlay, updateVirtualRange]);
+
+  useEffect(() => {
+    const handleZoomOrResize = () => {
+      measureMetrics();
+      updateVirtualRange();
+      syncActiveLineOverlay(activeLineValueRef.current);
+    };
+    window.addEventListener('resize', handleZoomOrResize);
+    window.addEventListener('marivell:editor-zoom-change', handleZoomOrResize);
+    return () => {
+      window.removeEventListener('resize', handleZoomOrResize);
+      window.removeEventListener('marivell:editor-zoom-change', handleZoomOrResize);
+    };
+  }, [measureMetrics, syncActiveLineOverlay, updateVirtualRange]);
 
   // The textarea's own glyphs are transparent. Computing the visible highlight
   // during render keeps new input visible; debouncing makes it disappear while
@@ -347,12 +424,23 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
     // Move only the highlighted text layer; the textarea remains the sole
     // scroll container, so selection and text cannot drift out of sync.
     if (highlightContentRef.current) {
-      const highlightTop =
-        range.start * sourceMetricsRef.current.lineHeight - textarea.scrollTop;
-      highlightContentRef.current.style.transform = `translate3d(${-textarea.scrollLeft}px, ${highlightTop}px, 0)`;
+      if (wordWrap) {
+        highlightContentRef.current.style.transform = `translate3d(0, ${-textarea.scrollTop}px, 0)`;
+      } else {
+        const highlightTop =
+          range.start * sourceMetricsRef.current.lineHeight - textarea.scrollTop;
+        highlightContentRef.current.style.transform = `translate3d(${-textarea.scrollLeft}px, ${highlightTop}px, 0)`;
+      }
     }
-    applyGutterTransform(textarea.scrollTop);
-  }, [applyGutterTransform, safeVisibleRange]);
+    if (!wordWrap) {
+      applyGutterTransform(textarea.scrollTop);
+      syncActiveLineOverlay(activeLineValueRef.current, textarea.scrollTop);
+    }
+  }, [applyGutterTransform, safeVisibleRange, syncActiveLineOverlay, wordWrap]);
+
+  useLayoutEffect(() => {
+    syncScroll(safeVisibleRange);
+  }, [safeVisibleRange, syncScroll, wordWrap]);
 
   const handleScroll = useCallback(() => {
     const nextRange = updateVirtualRange();
@@ -368,25 +456,33 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
 
   const emitCursor = useCallback(() => {
     const textarea = textareaRef.current;
-    if (!textarea || !onCursorChange) return;
+    if (!textarea) return;
     const start = textarea.selectionStart ?? 0;
     const end = textarea.selectionEnd ?? start;
     const { line, column } = offsetToLineCol(textarea.value, start);
-    onCursorChange({ line, column, start, end });
-  }, [onCursorChange]);
+    if (activeLineValueRef.current !== line) {
+      activeLineValueRef.current = line;
+      setActiveLine(line);
+    }
+    syncActiveLineOverlay(line, textarea.scrollTop);
+    onCursorChange?.({ line, column, start, end });
+  }, [onCursorChange, syncActiveLineOverlay]);
 
   const handleChange = useCallback(
     (event: ChangeEvent<HTMLTextAreaElement>) => {
       onChange(event);
       // Cursor info after React applies value is async; read from event target.
-      if (onCursorChange) {
-        const start = event.target.selectionStart ?? 0;
-        const end = event.target.selectionEnd ?? start;
-        const { line, column } = offsetToLineCol(event.target.value, start);
-        onCursorChange({ line, column, start, end });
+      const start = event.target.selectionStart ?? 0;
+      const end = event.target.selectionEnd ?? start;
+      const { line, column } = offsetToLineCol(event.target.value, start);
+      if (activeLineValueRef.current !== line) {
+        activeLineValueRef.current = line;
+        setActiveLine(line);
       }
+      syncActiveLineOverlay(line, event.target.scrollTop);
+      onCursorChange?.({ line, column, start, end });
     },
-    [onChange, onCursorChange],
+    [onChange, onCursorChange, syncActiveLineOverlay],
   );
 
   const handleSelect = useCallback(
@@ -399,6 +495,9 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (readOnly) {
+        return;
+      }
       const textarea = event.currentTarget;
 
       // Tab → insert 2 spaces (Markdown-friendly)
@@ -454,31 +553,50 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
     <div
       className="source-editor"
       data-composing={compositionActive ? 'true' : 'false'}
+      data-word-wrap={wordWrap ? 'true' : 'false'}
+      data-readonly={readOnly ? 'true' : 'false'}
       ref={rootRef}
     >
-      <div className="source-editor__gutter" aria-hidden="true" ref={gutterRef}>
-        <div
-          className="source-editor__gutter-window"
-          ref={gutterWindowRef}
-          style={{
-            height: `${lineCount * sourceMetrics.lineHeight}px`,
-            transform: 'translate3d(0, 0px, 0)',
-          }}
-        >
-          {visibleLineNumbers.map((n) => (
-            <div
-              className="source-editor__line-no"
-              key={n}
-              style={{
-                top: `${sourceMetrics.paddingTop + (n - 1) * sourceMetrics.lineHeight}px`,
-              }}
-            >
-              {n}
-            </div>
-          ))}
+      {!wordWrap ? (
+        <div className="source-editor__gutter" aria-hidden="true" ref={gutterRef}>
+          <div
+            className="source-editor__gutter-window"
+            ref={gutterWindowRef}
+            style={{
+              height: `${lineCount * sourceMetrics.lineHeight}px`,
+              transform: 'translate3d(0, 0px, 0)',
+            }}
+          >
+            {visibleLineNumbers.map((n) => (
+              <div
+                className={
+                  n === activeLine
+                    ? 'source-editor__line-no is-active'
+                    : 'source-editor__line-no'
+                }
+                key={n}
+                style={{
+                  top: `${sourceMetrics.paddingTop + (n - 1) * sourceMetrics.lineHeight}px`,
+                }}
+              >
+                {n}
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
       <div className="source-editor__stage">
+        {!wordWrap ? (
+          <div
+            aria-hidden="true"
+            className="source-editor__active-line"
+            ref={activeLineRef}
+            style={{
+              height: `${sourceMetrics.lineHeight}px`,
+              transform: `translate3d(0, ${sourceMetrics.paddingTop + (activeLine - 1) * sourceMetrics.lineHeight}px, 0)`,
+            }}
+          />
+        ) : null}
         <pre
           aria-hidden="true"
           className="source-editor__highlight"
@@ -494,6 +612,7 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
           ref={setTextareaNode}
           className="source-editor__input"
           data-composing={compositionActive ? 'true' : 'false'}
+          inputMode={readOnly ? 'none' : undefined}
           onChange={handleChange}
           onCompositionEnd={() => setCompositionActive(false)}
           onCompositionStart={() => setCompositionActive(true)}
@@ -504,8 +623,9 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
           onKeyUp={emitCursor}
           onClick={emitCursor}
           placeholder={placeholder ?? ''}
+          readOnly={readOnly}
           spellCheck={false}
-          wrap="off"
+          wrap={wordWrap ? 'soft' : 'off'}
         />
       </div>
     </div>

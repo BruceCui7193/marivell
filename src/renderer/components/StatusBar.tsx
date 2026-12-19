@@ -9,6 +9,10 @@ interface StatusBarProps {
   lastSavedAt: number | null;
   sourceMode?: boolean;
   sourceCursor?: SourceCursorInfo | null;
+  readOnly?: boolean;
+  onToggleReadOnly?: () => void;
+  sourceWordWrap?: boolean;
+  onToggleSourceWordWrap?: () => void;
 }
 
 function formatTime(timestamp: number | null, language: string): string {
@@ -37,6 +41,10 @@ export default function StatusBar({
   lastSavedAt,
   sourceMode = false,
   sourceCursor = null,
+  readOnly = false,
+  onToggleReadOnly,
+  sourceWordWrap = false,
+  onToggleSourceWordWrap,
 }: StatusBarProps) {
   const appLanguage = useAppLanguage();
   const readingMinutes = estimateReadingMinutes(stats.words);
@@ -53,6 +61,28 @@ export default function StatusBar({
         >
           {sourceMode ? translate('source') : translate('visual')}
         </span>
+        {onToggleReadOnly ? (
+          <button
+            aria-pressed={readOnly}
+            className={readOnly ? 'status-bar__pill is-active' : 'status-bar__pill'}
+            onClick={onToggleReadOnly}
+            title={readOnly ? translate('readingModeOn') : translate('readingModeOff')}
+            type="button"
+          >
+            {readOnly ? translate('readingMode') : translate('editingMode')}
+          </button>
+        ) : null}
+        {sourceMode && onToggleSourceWordWrap ? (
+          <button
+            aria-pressed={sourceWordWrap}
+            className={sourceWordWrap ? 'status-bar__pill is-active' : 'status-bar__pill'}
+            onClick={onToggleSourceWordWrap}
+            title={translate('sourceWordWrap')}
+            type="button"
+          >
+            {translate('wordWrap')}
+          </button>
+        ) : null}
         <span className="status-bar__title" title={title}>
           {title}
         </span>

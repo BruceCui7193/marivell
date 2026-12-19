@@ -4,7 +4,7 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http:
 const g = globalThis as Record<string, unknown>;
 g.window = dom.window;
 g.document = dom.window.document;
-g.navigator = dom.window.navigator;
+Object.defineProperty(g, 'navigator', { value: dom.window.navigator, configurable: true, writable: true });
 g.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
 g.requestAnimationFrame = (callback: FrameRequestCallback) => setTimeout(callback, 0);
 g.cancelAnimationFrame = (id: number) => clearTimeout(id);

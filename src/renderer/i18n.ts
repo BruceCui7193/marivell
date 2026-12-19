@@ -223,6 +223,21 @@ const zh: Record<string, string> = {
   folderOpened: '已打开文件夹：{path}',
   loadingEditor: '正在加载编辑器…',
   ready: '就绪',
+  recentFiles: '最近打开',
+  clearRecent: '清空',
+  recentFileUnavailable: '无法打开此最近文件，权限可能已失效，已从列表中移除。',
+  readingMode: '阅读模式',
+  readingModeOn: '阅读模式（点击退出）',
+  readingModeOff: '进入阅读模式',
+  editingMode: '编辑模式',
+  share: '分享',
+  shareMarkdown: '分享 Markdown…',
+  shareHtml: '分享 HTML…',
+  shareImage: '分享长图…',
+  editorFontSize: '正文缩放',
+  sourceWordWrap: '源码自动换行',
+  wordWrap: '自动换行',
+  latexSymbols: 'LaTeX 常用符号',
 };
 
 const en: Record<string, string> = {
@@ -444,6 +459,21 @@ const en: Record<string, string> = {
   folderOpened: 'Opened folder: {path}',
   loadingEditor: 'Loading editor…',
   ready: 'Ready',
+  recentFiles: 'Recent Files',
+  clearRecent: 'Clear',
+  recentFileUnavailable: 'Unable to open this recent file. Permission may have expired; removed from list.',
+  readingMode: 'Reading Mode',
+  readingModeOn: 'Reading Mode (tap to edit)',
+  readingModeOff: 'Enter Reading Mode',
+  editingMode: 'Editing',
+  share: 'Share',
+  shareMarkdown: 'Share Markdown…',
+  shareHtml: 'Share HTML…',
+  shareImage: 'Share Image…',
+  editorFontSize: 'Editor Zoom',
+  sourceWordWrap: 'Source Word Wrap',
+  wordWrap: 'Word Wrap',
+  latexSymbols: 'LaTeX Quick Symbols',
 };
 
 let currentLanguage: AppLanguage = 'zh-CN';

@@ -482,7 +482,8 @@ export function restoreSelectionMarkersFromEditorState(
 
     let replacement: ProseMirrorNode | null;
     if (cleaned.node && cleaned.node.content.size === 0) {
-      replacement = block.type.name === 'paragraph' ? null : cleaned.node;
+      replacement =
+        block.type.name === 'paragraph' && topLevel.length > 1 ? null : cleaned.node;
     } else {
       replacement = cleaned.node;
     }
@@ -504,10 +505,21 @@ export function restoreSelectionMarkersFromEditorState(
   for (const entry of blockEntries) {
     const from = tr.mapping.map(entry.from);
     const to = tr.mapping.map(entry.to);
-    if (entry.node) {
-      tr = tr.replaceWith(from, to, entry.node);
-    } else {
-      tr = tr.delete(from, to);
+    try {
+      if (entry.node) {
+        tr = tr.replaceWith(from, to, entry.node);
+      } else {
+        tr = tr.delete(from, to);
+      }
+    } catch {
+      const emptyParagraph = schema.nodes.paragraph?.create();
+      if (emptyParagraph) {
+        try {
+          tr = tr.replaceWith(from, to, emptyParagraph);
+        } catch {
+          // Keep transaction valid so selection restoration still runs.
+        }
+      }
     }
   }
 

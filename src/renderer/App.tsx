@@ -21,12 +21,16 @@ import { translate, useAppLanguage } from './i18n';
 import { applyLiquidGlassConfig, setLiquidGlassEnabled } from './effects/liquid-glass';
 import { isAndroidRuntime } from './platform';
 import {
+  DEFAULT_EDITOR_ZOOM,
   DEFAULT_FROSTED_GLASS,
   DEFAULT_GLASS_CUSTOMIZATION,
   DEFAULT_LIQUID_GLASS,
   loadCustomColors,
   loadCustomColorsEnabled,
+  loadEditorZoom,
   loadGradient,
+  loadSourceWordWrap,
+  saveEditorZoom,
   saveGradient,
   loadFrostedGlass,
   loadGlassCustomization,
@@ -36,12 +40,20 @@ import {
   saveFrostedGlass,
   saveGlassCustomization,
   saveLiquidGlass,
+  saveSourceWordWrap,
   type CustomColorSettings,
   type FrostedGlassSettings,
   type GlassCustomizationSettings,
   type GradientSettings,
   type LiquidGlassSettings,
 } from './settings';
+import {
+  clearRecentFiles,
+  loadRecentFiles,
+  recordRecentFile,
+  removeRecentFile,
+  type RecentFileEntry,
+} from './utils/recent-files';
 
 const EditorShell = lazy(() => import('./components/EditorShell'));
 
@@ -161,6 +173,9 @@ export default function App() {
     loadGlassCustomization,
   );
   const [gradient, setGradient] = useState<GradientSettings>(loadGradient);
+  const [editorZoom, setEditorZoom] = useState<number>(loadEditorZoom);
+  const [sourceWordWrap, setSourceWordWrap] = useState<boolean>(loadSourceWordWrap);
+  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(loadRecentFiles);
   const [systemDark, setSystemDark] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches,
   );
@@ -281,6 +296,31 @@ export default function App() {
   }, [glassEffect]);
 
   useEffect(() => {
+    const clamped = saveEditorZoom(editorZoom);
+    const style = document.documentElement.style;
+    if (clamped === DEFAULT_EDITOR_ZOOM) {
+      style.removeProperty('--editor-font-scale');
+    } else {
+      style.setProperty('--editor-font-scale', (clamped / 100).toFixed(2));
+    }
+  }, [editorZoom]);
+
+  useEffect(() => {
+    const onZoomChange = (event: Event) => {
+      const detail = (event as CustomEvent<number>).detail;
+      if (typeof detail === 'number' && Number.isFinite(detail)) {
+        setEditorZoom(detail);
+      }
+    };
+    window.addEventListener('marivell:editor-zoom-change', onZoomChange);
+    return () => window.removeEventListener('marivell:editor-zoom-change', onZoomChange);
+  }, []);
+
+  useEffect(() => {
+    saveSourceWordWrap(sourceWordWrap);
+  }, [sourceWordWrap]);
+
+  useEffect(() => {
     void window.markdownEditor.setWindowDirty(editorDocument.dirty);
   }, [editorDocument.dirty]);
 
@@ -336,6 +376,14 @@ export default function App() {
     } else {
       startTransition(apply);
     }
+    if (openedDocument.path) {
+      setRecentFiles((current) =>
+        recordRecentFile(current, {
+          path: openedDocument.path,
+          title: openedDocument.title,
+        }),
+      );
+    }
     void refreshFolderForDocument(openedDocument.path);
   }, [refreshFolderForDocument]);
 
@@ -353,6 +401,14 @@ export default function App() {
       }));
       setMessage(translate('savedTo', { title: savedDocument.title }));
     });
+    if (savedDocument.path) {
+      setRecentFiles((current) =>
+        recordRecentFile(current, {
+          path: savedDocument.path,
+          title: savedDocument.title,
+        }),
+      );
+    }
     void refreshFolderForDocument(savedDocument.path);
   }, [refreshFolderForDocument]);
 
@@ -397,9 +453,22 @@ export default function App() {
       return;
     }
 
-    const document = await window.markdownEditor.openDocumentPath(filePath);
-    applyOpenedDocument(document);
+    try {
+      const document = await window.markdownEditor.openDocumentPath(filePath);
+      applyOpenedDocument(document);
+    } catch {
+      setRecentFiles((current) => removeRecentFile(current, filePath));
+      setMessage(translate('recentFileUnavailable'));
+    }
   }, [applyOpenedDocument, confirmDiscardChanges]);
+
+  const handleClearRecentFiles = useCallback(() => {
+    setRecentFiles(clearRecentFiles());
+  }, []);
+
+  const handleRemoveRecentFile = useCallback((filePath: string) => {
+    setRecentFiles((current) => removeRecentFile(current, filePath));
+  }, []);
 
   /** Force-reload from disk without a second discard confirm (caller already asked). */
   const reloadDocumentPath = useCallback(async (filePath: string): Promise<void> => {
@@ -755,7 +824,14 @@ export default function App() {
       <Suspense fallback={<div className="app-booting">{translate('loadingEditor')}</div>}>
         <EditorShell
           document={editorDocument}
+          editorZoom={editorZoom}
           folder={currentFolder}
+          recentFiles={recentFiles}
+          sourceWordWrap={sourceWordWrap}
+          onClearRecentFiles={handleClearRecentFiles}
+          onRemoveRecentFile={handleRemoveRecentFile}
+          onSetEditorZoom={setEditorZoom}
+          onSetSourceWordWrap={setSourceWordWrap}
           onCreateDocument={createNewDocument}
           onDocumentChange={handleDocumentChange}
           onDocumentMetaChange={handleDocumentMetaChange}
@@ -779,12 +855,16 @@ export default function App() {
         <SettingsDialog
           customColors={customColors}
           customColorsEnabled={customColorsEnabled}
+          editorZoom={editorZoom}
           frostedGlass={frostedGlass}
           glassCustomization={glassCustomization}
           glassEffect={glassEffect}
           gradient={gradient}
           liquidGlass={liquidGlass}
+          sourceWordWrap={sourceWordWrap}
           onClose={() => setSettingsOpen(false)}
+          onSetEditorZoom={setEditorZoom}
+          onSetSourceWordWrap={setSourceWordWrap}
           onSetCustomColors={(colors) => {
             setCustomColorsEnabled(true);
             saveCustomColorsEnabled(true);
