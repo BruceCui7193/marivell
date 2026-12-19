@@ -2819,30 +2819,86 @@
   scrollbar-color: color-mix(in srgb, var(--ui-accent) 30%, transparent) transparent;
 }
 
-:root[data-mobile-layout='true'] .editor-frame {
+:root {
+  --editor-scrollbar-top: calc(var(--desktop-toolbar-height, 50px) + 6px);
+  --editor-scrollbar-bottom: calc(var(--desktop-statusbar-height, 32px) + 6px);
+  --source-scrollbar-top: calc(var(--desktop-toolbar-height, 50px) + 6px);
+  --source-scrollbar-bottom: calc(var(--desktop-statusbar-height, 32px) + 6px);
+}
+
+:root[data-mobile-layout='true'] {
+  --editor-scrollbar-top: calc(var(--mobile-header-height, 52px) + env(safe-area-inset-top, 0px) + 6px);
+  --editor-scrollbar-bottom: calc(var(--mobile-format-bar-height, 52px) + env(safe-area-inset-bottom, 0px) + 6px);
+  --source-scrollbar-top: 0px;
+  --source-scrollbar-bottom: 0px;
+}
+
+:root[data-mobile-layout='true'][data-latex-bar-open='true'] {
+  --editor-scrollbar-bottom: calc(var(--mobile-format-bar-height, 52px) + 56px + env(safe-area-inset-bottom, 0px));
+}
+
+:root[data-mobile-layout='true'] .app-shell[data-reading-mode='true'] {
+  --editor-scrollbar-bottom: calc(env(safe-area-inset-bottom, 0px) + 6px);
+}
+
+/* Native touch / mobile WebView keeps standard thin overlay scrollbars (which
+   automatically disable ::-webkit-scrollbar* rules in Chromium). */
+:root[data-mobile-layout='true'][data-touch-interaction='true'] .editor-frame,
+:root[data-mobile-layout='true'][data-touch-interaction='true'] .source-editor__input {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--ui-accent) 30%, transparent) transparent;
 }
 
-:root:not([data-mobile-layout='true']) .editor-frame::-webkit-scrollbar,
-:root:not([data-mobile-layout='true']) .source-editor__input::-webkit-scrollbar {
+/* Desktop (wide and narrow non-touch windows):
+   Blink ignores margin on ::-webkit-scrollbar-track and fails to match
+   complex ancestor :not(...) selectors on ::-webkit-scrollbar-button state
+   pseudos, so keep the pseudo-element selectors bare and drive their heights
+   via CSS custom properties. */
+.editor-frame::-webkit-scrollbar,
+.source-editor__input::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 
-:root:not([data-mobile-layout='true']) .editor-frame::-webkit-scrollbar-track,
-:root:not([data-mobile-layout='true']) .source-editor__input::-webkit-scrollbar-track {
+.editor-frame::-webkit-scrollbar-track,
+.source-editor__input::-webkit-scrollbar-track {
   background: transparent;
 }
 
-:root:not([data-mobile-layout='true']) .editor-frame::-webkit-scrollbar-track:vertical,
-:root:not([data-mobile-layout='true']) .source-editor__input::-webkit-scrollbar-track:vertical {
-  margin-top: calc(var(--desktop-toolbar-height, 50px) + 6px);
-  margin-bottom: calc(var(--desktop-statusbar-height, 32px) + 6px);
+.editor-frame::-webkit-scrollbar-button,
+.source-editor__input::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+  background: transparent;
 }
 
-:root:not([data-mobile-layout='true']) .editor-frame::-webkit-scrollbar-thumb,
-:root:not([data-mobile-layout='true']) .source-editor__input::-webkit-scrollbar-thumb {
+.editor-frame::-webkit-scrollbar-button:vertical:start:decrement {
+  display: block;
+  width: 10px;
+  height: var(--editor-scrollbar-top, 56px);
+}
+
+.editor-frame::-webkit-scrollbar-button:vertical:end:increment {
+  display: block;
+  width: 10px;
+  height: var(--editor-scrollbar-bottom, 38px);
+}
+
+.source-editor__input::-webkit-scrollbar-button:vertical:start:decrement {
+  display: block;
+  width: 10px;
+  height: var(--source-scrollbar-top, 56px);
+}
+
+.source-editor__input::-webkit-scrollbar-button:vertical:end:increment {
+  display: block;
+  width: 10px;
+  height: var(--source-scrollbar-bottom, 38px);
+}
+
+.editor-frame::-webkit-scrollbar-thumb,
+.source-editor__input::-webkit-scrollbar-thumb {
   min-height: 36px;
   border: 2px solid transparent;
   border-radius: 999px;
@@ -2850,13 +2906,13 @@
   background-color: color-mix(in srgb, var(--ui-accent) 44%, transparent);
 }
 
-:root:not([data-mobile-layout='true']) .editor-frame::-webkit-scrollbar-thumb:hover,
-:root:not([data-mobile-layout='true']) .source-editor__input::-webkit-scrollbar-thumb:hover {
+.editor-frame::-webkit-scrollbar-thumb:hover,
+.source-editor__input::-webkit-scrollbar-thumb:hover {
   background-color: color-mix(in srgb, var(--ui-accent) 68%, transparent);
 }
 
-:root:not([data-mobile-layout='true']) .editor-frame::-webkit-scrollbar-corner,
-:root:not([data-mobile-layout='true']) .source-editor__input::-webkit-scrollbar-corner {
+.editor-frame::-webkit-scrollbar-corner,
+.source-editor__input::-webkit-scrollbar-corner {
   background: transparent;
 }
 
@@ -3576,20 +3632,7 @@
   -webkit-text-fill-color: var(--ui-text);
 }
 
-.source-editor[data-composing='true'] :root:not([data-mobile-layout='true']) .source-editor__gutter {
-  padding: calc(var(--desktop-toolbar-height, 50px) + 18px) 10px
-    calc(var(--desktop-statusbar-height, 32px) + 28px) 14px;
-}
-
-:root:not([data-mobile-layout='true']) .source-editor__highlight,
-:root:not([data-mobile-layout='true']) .source-editor__input {
-  padding: calc(var(--desktop-toolbar-height, 50px) + 18px) 28px
-    calc(var(--desktop-statusbar-height, 32px) + 28px) 18px;
-  scroll-padding-top: calc(var(--desktop-toolbar-height, 50px) + 14px);
-  scroll-padding-bottom: calc(var(--desktop-statusbar-height, 32px) + 20px);
-}
-
-.source-editor__highlight {
+.source-editor[data-composing='true'] .source-editor__highlight {
   visibility: hidden;
 }
 
