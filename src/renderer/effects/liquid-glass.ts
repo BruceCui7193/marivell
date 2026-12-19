@@ -5,6 +5,8 @@
  * filter still samples the page behind menus without covering their content.
  */
 
+import { isTouchInteraction } from '../platform';
+
 export interface LiquidGlassConfig {
   glassThickness: number;
   bezelWidth: number;
@@ -18,15 +20,15 @@ export interface LiquidGlassConfig {
 }
 
 export const LIQUID_GLASS_CONFIG: LiquidGlassConfig = {
-  glassThickness: 180,
-  bezelWidth: 60,
-  refractiveIndex: 3,
+  glassThickness: 96,
+  bezelWidth: 34,
+  refractiveIndex: 1.62,
   scaleRatio: 1,
-  blurAmount: 7,
-  specularOpacity: 0.9,
-  specularSaturation: 4,
-  outerShadowBlur: 28,
-  maxMapSize: 640,
+  blurAmount: 1.1,
+  specularOpacity: 0.48,
+  specularSaturation: 1.38,
+  outerShadowBlur: 24,
+  maxMapSize: 512,
 };
 
 export const LIQUID_GLASS_SURFACE_SELECTOR = [
@@ -47,6 +49,7 @@ export const LIQUID_GLASS_SURFACE_SELECTOR = [
   '.math-completion',
   '.app-exporting',
   '.mobile-header',
+  '.mobile-latex-bar',
   '.mobile-format-bar',
   '.mobile-more-sheet',
   '.mobile-link-sheet',
@@ -69,6 +72,22 @@ const LIQUID_GLASS_ANIMATED_SURFACE_SELECTOR = [
   '.mobile-language-sheet',
 ].join(',');
 
+const LIQUID_GLASS_READABLE_PANEL_SELECTOR = [
+  '.sidebar',
+  '.settings-dialog',
+  '.app-dialog',
+  '.mobile-more-sheet',
+  '.mobile-link-sheet',
+  '.mobile-language-sheet',
+  '.context-menu',
+  '.toolbar-menu',
+  '.toolbar-submenu',
+  '.toolbar-compact-panel',
+  '.theme-panel',
+  '.image-action-menu',
+  '.math-completion',
+].join(',');
+
 const LIQUID_GLASS_CONTAINER_SELECTOR = [
   '.code-block-node',
   '.toolbar-submenu-anchor',
@@ -88,7 +107,6 @@ interface SurfaceRecord {
 
 interface MapAssets {
   displacement: string;
-  specular: string;
   scale: number;
 }
 
@@ -108,8 +126,10 @@ const state = {
 };
 
 function surfaceHeight(t: number): number {
+  // Smooth convex squircle wall (p = 3.0) produces authentic thick-glass edge lensing
+  // that curves strongly near the rim and tapers cleanly to flat interior with zero seam.
   const s = 1 - t;
-  return Math.pow(1 - s * s * s * s, 0.25);
+  return Math.pow(1 - Math.pow(s, 3), 1 / 3);
 }
 
 function calculateRefractionProfile(
@@ -169,106 +189,80 @@ function generateDisplacementMap(
 
   const image = context.createImageData(width, height);
   const data = image.data;
-  for (let i = 0; i < data.length; i += 4) {
-    data[i] = 128;
-    data[i + 1] = 128;
-    data[i + 2] = 0;
-    data[i + 3] = 255;
-  }
-
-  const safeRadius = Math.max(2, radius);
-  const safeBezel = Math.max(1, Math.min(bezelWidth, safeRadius - 1, Math.min(width, height) / 2 - 1));
-  const rSq = safeRadius * safeRadius;
-  const r1Sq = (safeRadius + 1) ** 2;
-  const rBSq = Math.max(safeRadius - safeBezel, 0) ** 2;
-  const widthBody = width - safeRadius * 2;
-  const heightBody = height - safeRadius * 2;
+  const hx = width / 2;
+  const hy = height / 2;
+  const safeRadius = Math.max(2, Math.min(radius, hx, hy));
+  const safeBezel = Math.max(2, Math.min(bezelWidth, Math.min(hx, hy) * 0.92));
+  const bx = Math.max(0, hx - safeRadius);
+  const by = Math.max(0, hy - safeRadius);
   const profileLength = profile.length;
+  const smoothK = Math.max(1.5, safeBezel * 0.22);
+  const domeWeight = 0.06;
 
   for (let y1 = 0; y1 < height; y1 += 1) {
+    const dy = y1 + 0.5 - hy;
+    const ay = Math.abs(dy);
+    const sy = dy >= 0 ? 1 : -1;
+    const qy = ay - by;
+
     for (let x1 = 0; x1 < width; x1 += 1) {
-      const x = x1 < safeRadius ? x1 - safeRadius : x1 >= width - safeRadius ? x1 - safeRadius - widthBody : 0;
-      const y = y1 < safeRadius ? y1 - safeRadius : y1 >= height - safeRadius ? y1 - safeRadius - heightBody : 0;
-      const dSq = x * x + y * y;
-      if (dSq > r1Sq || dSq < rBSq) {
-        continue;
+      const dx = x1 + 0.5 - hx;
+      const ax = Math.abs(dx);
+      const sx = dx >= 0 ? 1 : -1;
+      const qx = ax - bx;
+
+      let distFromEdge: number;
+      let nx = 0;
+      let ny = 0;
+
+      if (qx > 0 || qy > 0) {
+        const ox = qx > 0 ? qx : 0;
+        const oy = qy > 0 ? qy : 0;
+        const outLen = Math.hypot(ox, oy);
+        distFromEdge = safeRadius - outLen;
+        if (outLen > 1e-4) {
+          nx = (sx * ox) / outLen;
+          ny = (sy * oy) / outLen;
+        }
+      } else {
+        // Inside the inner rectangle: compute exact edge distance & C1-smooth normal
+        // via soft-max weighting between horizontal and vertical edges (no diagonal crease).
+        const maxQ = qx > qy ? qx : qy;
+        distFromEdge = safeRadius - maxQ;
+        const wx = Math.exp((qx - maxQ) / smoothK);
+        const wy = Math.exp((qy - maxQ) / smoothK);
+        const wLen = Math.hypot(wx, wy) || 1;
+        nx = (sx * wx) / wLen;
+        ny = (sy * wy) / wLen;
       }
-      const dist = Math.sqrt(dSq);
-      const fromSide = safeRadius - dist;
-      const op = dSq < rSq ? 1 : 1 - (dist - Math.sqrt(rSq)) / (Math.sqrt(r1Sq) - Math.sqrt(rSq));
-      if (op <= 0 || dist === 0) {
-        continue;
-      }
-      const cos = x / dist;
-      const sin = y / dist;
-      const bezelIndex = Math.min(((fromSide / safeBezel) * profileLength) | 0, profileLength - 1);
-      const displacement = profile[bezelIndex] || 0;
-      const dX = (-cos * displacement) / maxDisp;
-      const dY = (-sin * displacement) / maxDisp;
+
       const index = (y1 * width + x1) * 4;
-      data[index] = clampByte(128 + dX * 127 * op + 0.5);
-      data[index + 1] = clampByte(128 + dY * 127 * op + 0.5);
-    }
-  }
-
-  context.putImageData(image, 0, 0);
-  return canvas.toDataURL();
-}
-
-function generateSpecularMap(
-  width: number,
-  height: number,
-  radius: number,
-  bezelWidth: number,
-  angle: number,
-): string | null {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  if (!context) {
-    return null;
-  }
-
-  const image = context.createImageData(width, height);
-  const data = image.data;
-  data.fill(0);
-
-  const safeRadius = Math.max(2, radius);
-  const safeBezel = Math.max(1, Math.min(bezelWidth, safeRadius - 1, Math.min(width, height) / 2 - 1));
-  const rSq = safeRadius * safeRadius;
-  const r1Sq = (safeRadius + 1) ** 2;
-  const rBSq = Math.max(safeRadius - safeBezel, 0) ** 2;
-  const widthBody = width - safeRadius * 2;
-  const heightBody = height - safeRadius * 2;
-  const light = [Math.cos(angle), Math.sin(angle)];
-
-  for (let y1 = 0; y1 < height; y1 += 1) {
-    for (let x1 = 0; x1 < width; x1 += 1) {
-      const x = x1 < safeRadius ? x1 - safeRadius : x1 >= width - safeRadius ? x1 - safeRadius - widthBody : 0;
-      const y = y1 < safeRadius ? y1 - safeRadius : y1 >= height - safeRadius ? y1 - safeRadius - heightBody : 0;
-      const dSq = x * x + y * y;
-      if (dSq > r1Sq || dSq < rBSq) {
+      if (distFromEdge <= -0.5) {
+        data[index] = 128;
+        data[index + 1] = 128;
+        data[index + 2] = 0;
+        data[index + 3] = 255;
         continue;
       }
-      const dist = Math.sqrt(dSq);
-      const fromSide = safeRadius - dist;
-      const op = dSq < rSq ? 1 : 1 - (dist - Math.sqrt(rSq)) / (Math.sqrt(r1Sq) - Math.sqrt(rSq));
-      if (op <= 0 || dist === 0) {
-        continue;
+
+      const edgeAlpha = distFromEdge < 0.5 ? Math.max(0, distFromEdge + 0.5) : 1;
+      let bezelDisp = 0;
+      if (distFromEdge < safeBezel) {
+        const bezelRatio = Math.max(0, Math.min(1, distFromEdge / safeBezel));
+        const bezelIndex = Math.min((bezelRatio * profileLength) | 0, profileLength - 1);
+        bezelDisp = (profile[bezelIndex] || 0) / maxDisp;
       }
-      const cos = x / dist;
-      const sin = -y / dist;
-      const dot = Math.abs(cos * light[0] + sin * light[1]);
-      const edge = Math.sqrt(Math.max(0, 1 - (1 - fromSide) ** 2));
-      const coefficient = dot * edge;
-      const color = clampByte(255 * coefficient);
-      const alpha = clampByte(color * coefficient * op);
-      const index = (y1 * width + x1) * 4;
-      data[index] = color;
-      data[index + 1] = color;
-      data[index + 2] = color;
-      data[index + 3] = alpha;
+
+      // Combine strong peripheral Snell's-law refraction with subtle whole-surface convex dome.
+      const domeX = -(dx / Math.max(1, hx)) * domeWeight;
+      const domeY = -(dy / Math.max(1, hy)) * domeWeight;
+      const dX = Math.max(-1, Math.min(1, (-nx * bezelDisp + domeX) * edgeAlpha));
+      const dY = Math.max(-1, Math.min(1, (-ny * bezelDisp + domeY) * edgeAlpha));
+
+      data[index] = clampByte(128 + dX * 127 + 0.5);
+      data[index + 1] = clampByte(128 + dY * 127 + 0.5);
+      data[index + 2] = 0;
+      data[index + 3] = 255;
     }
   }
 
@@ -345,20 +339,6 @@ function getLayerPlacement(element: HTMLElement): LayerPlacement | null {
     return null;
   }
   const surfaceZ = getNumericZIndex(surface);
-  if (
-    host.classList.contains('app-dialog-overlay') ||
-    host.classList.contains('settings-dialog-overlay')
-  ) {
-    const overlayHost = host.parentElement;
-    if (!overlayHost) {
-      return null;
-    }
-    return {
-      host: overlayHost,
-      before: host,
-      zIndex: String(Math.max(0, getNumericZIndex(host) - 1)),
-    };
-  }
   return {
     host,
     before: surface,
@@ -397,31 +377,52 @@ function buildFilterMarkup(
   width: number,
   height: number,
   assets: MapAssets,
+  isReadablePanel: boolean,
 ): string {
   const config = LIQUID_GLASS_CONFIG;
+  const baseBlur = Math.max(0.2, Math.min(config.blurAmount, 12));
+  // Dense text panels (sidebar, settings, sheets, menus) sit directly over document text:
+  // a gentle optical blur floor (~3.8px) prevents background letters from tangling with
+  // foreground labels while staying far clearer & more refractive than Frosted Glass (20px).
+  const safeBlur = isReadablePanel ? Math.max(baseBlur, 3.8) : baseBlur;
+  const minSide = Math.min(width, height);
+  const safeScale = Math.min(assets.scale, Math.max(14, minSide * 0.46), 54);
+  const useChromaticDispersion = !isTouchInteraction() && safeScale >= 12;
+
+  if (useChromaticDispersion) {
+    const scaleR = (safeScale * 1.07).toFixed(2);
+    const scaleG = safeScale.toFixed(2);
+    const scaleB = (safeScale * 0.93).toFixed(2);
+    return [
+      `<filter id="${filterId}" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">`,
+      `<feGaussianBlur in="SourceGraphic" stdDeviation="${safeBlur}" edgeMode="duplicate" result="blurred_source" />`,
+      `<feImage href="${assets.displacement}" x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="none" result="disp_map" />`,
+      `<feDisplacementMap in="blurred_source" in2="disp_map" scale="${scaleR}" xChannelSelector="R" yChannelSelector="G" result="disp_r" />`,
+      `<feColorMatrix in="disp_r" type="matrix" values="1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0" result="ch_r" />`,
+      `<feDisplacementMap in="blurred_source" in2="disp_map" scale="${scaleG}" xChannelSelector="R" yChannelSelector="G" result="disp_g" />`,
+      `<feColorMatrix in="disp_g" type="matrix" values="0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0" result="ch_g" />`,
+      `<feDisplacementMap in="blurred_source" in2="disp_map" scale="${scaleB}" xChannelSelector="R" yChannelSelector="G" result="disp_b" />`,
+      `<feColorMatrix in="disp_b" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0" result="ch_b" />`,
+      `<feBlend in="ch_r" in2="ch_g" mode="screen" result="ch_rg" />`,
+      `<feBlend in="ch_rg" in2="ch_b" mode="screen" result="displaced" />`,
+      `<feColorMatrix in="displaced" type="saturate" values="${config.specularSaturation}" />`,
+      `</filter>`,
+    ].join('');
+  }
+
   return [
     `<filter id="${filterId}" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">`,
-    `<feGaussianBlur in="SourceGraphic" stdDeviation="${config.blurAmount}" result="blurred_source" />`,
-    `<feImage href="${assets.displacement}" x="0" y="0" width="${width}" height="${height}" result="disp_map" />`,
-    `<feDisplacementMap in="blurred_source" in2="disp_map" scale="${assets.scale}" xChannelSelector="R" yChannelSelector="G" result="displaced" />`,
-    `<feColorMatrix in="displaced" type="saturate" values="${config.specularSaturation}" result="displaced_sat" />`,
-    `<feImage href="${assets.specular}" x="0" y="0" width="${width}" height="${height}" result="spec_layer" />`,
-    `<feComposite in="displaced_sat" in2="spec_layer" operator="in" result="spec_masked" />`,
-    `<feComponentTransfer in="spec_layer" result="spec_faded">`,
-    `<feFuncA type="linear" slope="${config.specularOpacity}" />`,
-    `</feComponentTransfer>`,
-    `<feBlend in="spec_masked" in2="displaced" mode="normal" result="with_sat" />`,
-    `<feBlend in="spec_faded" in2="with_sat" mode="normal" />`,
+    `<feGaussianBlur in="SourceGraphic" stdDeviation="${safeBlur}" edgeMode="duplicate" result="blurred_source" />`,
+    `<feImage href="${assets.displacement}" x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="none" result="disp_map" />`,
+    `<feDisplacementMap in="blurred_source" in2="disp_map" scale="${safeScale.toFixed(2)}" xChannelSelector="R" yChannelSelector="G" result="displaced" />`,
+    `<feColorMatrix in="displaced" type="saturate" values="${config.specularSaturation}" />`,
     `</filter>`,
   ].join('');
 }
 
 function getMapAssets(width: number, height: number, radius: number, bezelWidth: number): MapAssets | null {
   const config = LIQUID_GLASS_CONFIG;
-  const isCompactDevice =
-    typeof window !== 'undefined' &&
-    typeof navigator !== 'undefined' &&
-    (navigator.maxTouchPoints > 0 || window.innerWidth <= 900);
+  const isCompactDevice = isTouchInteraction();
   const effectiveMaxMapSize = isCompactDevice
     ? Math.min(config.maxMapSize, 256)
     : config.maxMapSize;
@@ -429,29 +430,28 @@ function getMapAssets(width: number, height: number, radius: number, bezelWidth:
   const mapWidth = Math.max(8, Math.round(width * scaleFactor));
   const mapHeight = Math.max(8, Math.round(height * scaleFactor));
   const mapRadius = Math.max(2, radius * scaleFactor);
-  const mapBezel = Math.max(1, bezelWidth * scaleFactor);
-  const cacheKey = `${mapWidth}x${mapHeight}-${mapRadius.toFixed(1)}-${mapBezel.toFixed(1)}-${config.glassThickness}-${config.blurAmount}`;
+  const mapBezel = Math.max(2, bezelWidth * scaleFactor);
+  const cacheKey = `${mapWidth}x${mapHeight}-${mapRadius.toFixed(1)}-${mapBezel.toFixed(1)}-${config.glassThickness}-${config.refractiveIndex}-${config.blurAmount}`;
   const cached = state.mapCache.get(cacheKey);
   if (cached) {
     return cached;
   }
 
-  const profile = calculateRefractionProfile(config.glassThickness, bezelWidth, config.refractiveIndex, 128);
+  const clampedIor = Math.max(1.05, Math.min(config.refractiveIndex, 2.2));
+  const profile = calculateRefractionProfile(config.glassThickness, bezelWidth, clampedIor, 128);
   let maxDisp = 0;
   for (const value of profile) {
     maxDisp = Math.max(maxDisp, Math.abs(value));
   }
   maxDisp = Math.max(maxDisp, 1);
   const displacement = generateDisplacementMap(mapWidth, mapHeight, mapRadius, mapBezel, profile, maxDisp);
-  const specular = generateSpecularMap(mapWidth, mapHeight, mapRadius, mapBezel * 2.5, Math.PI / 3);
-  if (!displacement || !specular) {
+  if (!displacement) {
     return null;
   }
 
   const assets: MapAssets = {
     displacement,
-    specular,
-    scale: maxDisp * config.scaleRatio,
+    scale: Math.min(maxDisp * config.scaleRatio, 54),
   };
   if (state.mapCache.size >= 24) {
     const oldestKey = state.mapCache.keys().next().value as string | undefined;
@@ -603,8 +603,8 @@ function updateSurface(element: HTMLElement): void {
   const width = element.offsetWidth || Math.round(rect.width);
   const height = element.offsetHeight || Math.round(rect.height);
   const radius = Math.max(4, getSurfaceRadius(element));
-  const bezelWidth = Math.min(LIQUID_GLASS_CONFIG.bezelWidth, radius - 1, Math.min(width, height) / 2 - 1);
-  if (width < 12 || height < 12 || bezelWidth <= 0) {
+  const bezelWidth = Math.min(LIQUID_GLASS_CONFIG.bezelWidth, Math.min(width, height) * 0.45);
+  if (width < 12 || height < 12 || bezelWidth <= 1) {
     return;
   }
 
@@ -618,7 +618,13 @@ function updateSurface(element: HTMLElement): void {
     return;
   }
 
-  record.filterMarkup = buildFilterMarkup(record.filterId, width, height, assets);
+  record.filterMarkup = buildFilterMarkup(
+    record.filterId,
+    width,
+    height,
+    assets,
+    element.matches(LIQUID_GLASS_READABLE_PANEL_SELECTOR),
+  );
   let layer = record.layer;
   if (!layer || !layer.isConnected) {
     layer = document.createElement('div');
@@ -641,10 +647,19 @@ function updateSurface(element: HTMLElement): void {
       element.matches('.code-block-node__toolbar') &&
       surfaceStyle.right !== 'auto' &&
       surfaceStyle.bottom !== 'auto';
+    const useBottomDocked =
+      !useRightBottom &&
+      surfaceStyle.bottom !== 'auto' &&
+      surfaceStyle.top === 'auto';
     if (useRightBottom) {
       layer.style.left = 'auto';
       layer.style.top = 'auto';
       layer.style.right = surfaceStyle.right;
+      layer.style.bottom = surfaceStyle.bottom;
+    } else if (useBottomDocked) {
+      layer.style.left = `${element.offsetLeft}px`;
+      layer.style.top = 'auto';
+      layer.style.right = 'auto';
       layer.style.bottom = surfaceStyle.bottom;
     } else {
       layer.style.left = `${element.offsetLeft}px`;
@@ -667,10 +682,9 @@ function updateSurface(element: HTMLElement): void {
   layer.style.borderRadius = surfaceStyle.borderRadius;
   layer.style.transformOrigin = surfaceStyle.transformOrigin;
   layer.style.zIndex = placement.zIndex;
-  layer.style.backgroundImage = `url("${assets.specular}")`;
-  layer.style.backgroundRepeat = 'no-repeat';
-  layer.style.backgroundSize = '100% 100%';
-  layer.style.mixBlendMode = 'screen';
+  layer.style.backgroundImage = 'none';
+  layer.style.backgroundColor = 'transparent';
+  layer.style.mixBlendMode = 'normal';
   layer.style.opacity = '1';
   layer.style.backdropFilter = filter;
   layer.style.setProperty('-webkit-backdrop-filter', filter);
@@ -874,10 +888,15 @@ function syncLiquidGlassVariables(enabled: boolean): void {
   const style = document.documentElement.style;
   if (!enabled) {
     style.removeProperty('--liquid-glass-outer-blur');
+    style.removeProperty('--liquid-glass-specular');
     return;
   }
   const config = LIQUID_GLASS_CONFIG;
   style.setProperty('--liquid-glass-outer-blur', `${config.outerShadowBlur}px`);
+  style.setProperty(
+    '--liquid-glass-specular',
+    String(Math.max(0, Math.min(1, config.specularOpacity))),
+  );
 }
 
 export function applyLiquidGlassConfig(partial: Partial<LiquidGlassConfig>): void {

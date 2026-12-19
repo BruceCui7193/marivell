@@ -554,7 +554,7 @@ export default function SettingsDialog({
                     <div className="settings-sliders">
                       <NumberSlider
                         label={translate('blur')}
-                        max={24}
+                        max={36}
                         min={2}
                         onChange={(blur) => onSetFrostedGlass({ ...frostedGlass, blur })}
                         suffix="px"
@@ -578,8 +578,8 @@ export default function SettingsDialog({
                       />
                       <NumberSlider
                         label={translate('fillOpacity')}
-                        max={50}
-                        min={5}
+                        max={92}
+                        min={15}
                         onChange={(fillOpacity) =>
                           onSetFrostedGlass({ ...frostedGlass, fillOpacity: fillOpacity / 100 })
                         }
@@ -606,16 +606,17 @@ export default function SettingsDialog({
                     <div className="settings-sliders">
                       <NumberSlider
                         label={translate('blur')}
-                        max={20}
-                        min={0}
+                        max={12}
+                        min={0.2}
                         onChange={(blurAmount) => onSetLiquidGlass({ ...liquidGlass, blurAmount })}
+                        step={0.2}
                         suffix="px"
                         value={liquidGlass.blurAmount}
                       />
                       <NumberSlider
                         label={translate('thickness')}
-                        max={320}
-                        min={40}
+                        max={180}
+                        min={20}
                         onChange={(glassThickness) =>
                           onSetLiquidGlass({ ...liquidGlass, glassThickness })
                         }
@@ -624,9 +625,9 @@ export default function SettingsDialog({
                       />
                       <NumberSlider
                         label={translate('refraction')}
-                        max={5}
-                        min={1}
-                        step={0.1}
+                        max={2.2}
+                        min={1.05}
+                        step={0.05}
                         onChange={(refractiveIndex) =>
                           onSetLiquidGlass({ ...liquidGlass, refractiveIndex })
                         }

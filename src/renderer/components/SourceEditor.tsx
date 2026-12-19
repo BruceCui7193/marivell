@@ -400,17 +400,39 @@ const SourceEditor = forwardRef<HTMLTextAreaElement, SourceEditorProps>(function
     syncActiveLineOverlay(activeLineValueRef.current);
   }, [measureMetrics, syncActiveLineOverlay, updateVirtualRange]);
 
+  useLayoutEffect(() => {
+    syncActiveLineOverlay(activeLine);
+  }, [activeLine, sourceMetrics, syncActiveLineOverlay, wordWrap]);
+
   useEffect(() => {
+    let rafId = 0;
     const handleZoomOrResize = () => {
-      measureMetrics();
-      updateVirtualRange();
-      syncActiveLineOverlay(activeLineValueRef.current);
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        measureMetrics();
+        updateVirtualRange();
+        syncActiveLineOverlay(activeLineValueRef.current);
+      });
     };
     window.addEventListener('resize', handleZoomOrResize);
     window.addEventListener('marivell:editor-zoom-change', handleZoomOrResize);
+    window.addEventListener('marivell:editor-font-scale-applied', handleZoomOrResize);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && rootRef.current) {
+      observer = new ResizeObserver(handleZoomOrResize);
+      observer.observe(rootRef.current);
+    }
     return () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
+      observer?.disconnect();
       window.removeEventListener('resize', handleZoomOrResize);
       window.removeEventListener('marivell:editor-zoom-change', handleZoomOrResize);
+      window.removeEventListener('marivell:editor-font-scale-applied', handleZoomOrResize);
     };
   }, [measureMetrics, syncActiveLineOverlay, updateVirtualRange]);
 

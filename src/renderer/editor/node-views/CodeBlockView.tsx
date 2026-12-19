@@ -7,7 +7,7 @@ import { CODE_LANGUAGE_OPTIONS } from '../code-languages';
 import { registerVirtualNodeView } from '../virtualization/activation-controller';
 import { setCachedNodeHeight } from '../virtualization/height-cache';
 import { getNodeHeightKey } from '../virtualization/height-measurer';
-import { isTouchDevice, useIsMobileLayout } from '../../platform';
+import { isTouchInteraction } from '../../platform';
 import { translate, useAppLanguage } from '../../i18n';
 import { useMountedEnter } from '../../utils/use-mounted-enter';
 
@@ -20,8 +20,7 @@ function nextCodeBlockNodeViewId(): string {
 }
 
 export default function CodeBlockView({ editor, getPos, node, selected, updateAttributes }: NodeViewProps) {
-  const isMobileLayout = useIsMobileLayout();
-  const useMobileSheetPicker = isMobileLayout || isTouchDevice();
+  const useMobileSheetPicker = isTouchInteraction();
   const appLanguage = useAppLanguage();
   const [isActive, setIsActive] = useState(
     () => typeof IntersectionObserver === 'undefined' || selected,
@@ -196,20 +195,29 @@ export default function CodeBlockView({ editor, getPos, node, selected, updateAt
 
   const applyLanguage = useCallback(
     (nextLanguage: string) => {
+      if (!editor.isEditable) {
+        return;
+      }
       const normalizedLanguage = nextLanguage.trim();
       setLanguageDraft(normalizedLanguage);
       updateAttributes({
         language: normalizedLanguage || null,
       });
     },
-    [updateAttributes],
+    [editor, updateAttributes],
   );
 
   const commitLanguageDraft = () => {
+    if (!editor.isEditable) {
+      return;
+    }
     applyLanguage(languageDraft);
   };
 
   const openMobileSheet = useCallback(() => {
+    if (!editor.isEditable) {
+      return;
+    }
     // Blur editor/active input so opening the language picker does NOT pop up IME.
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
@@ -610,9 +618,13 @@ export default function CodeBlockView({ editor, getPos, node, selected, updateAt
               aria-expanded={isLanguageMenuOpen}
               aria-haspopup="listbox"
               className="code-block-node__language-trigger"
+              disabled={!editor.isEditable}
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
+                if (!editor.isEditable) {
+                  return;
+                }
                 openMobileSheet();
               }}
               onMouseDown={(event) => event.preventDefault()}
@@ -642,11 +654,19 @@ export default function CodeBlockView({ editor, getPos, node, selected, updateAt
             <>
               <input
                 className="code-block-node__language-input"
+                readOnly={!editor.isEditable}
                 onChange={(event) => {
+                  if (!editor.isEditable) {
+                    return;
+                  }
                   setLanguageDraft(event.target.value);
                   setLanguageMenuOpen(true);
                 }}
-                onFocus={() => setLanguageMenuOpen(true)}
+                onFocus={() => {
+                  if (editor.isEditable) {
+                    setLanguageMenuOpen(true);
+                  }
+                }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {
                     event.preventDefault();

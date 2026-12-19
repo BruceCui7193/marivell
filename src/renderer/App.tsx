@@ -303,6 +303,12 @@ export default function App() {
     } else {
       style.setProperty('--editor-font-scale', (clamped / 100).toFixed(2));
     }
+    const rafId = window.requestAnimationFrame(() => {
+      window.dispatchEvent(
+        new CustomEvent('marivell:editor-font-scale-applied', { detail: clamped }),
+      );
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [editorZoom]);
 
   useEffect(() => {

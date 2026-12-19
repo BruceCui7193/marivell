@@ -1,6 +1,10 @@
 import Image from '@tiptap/extension-image';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
 import { ReactNodeViewRenderer } from '@tiptap/react';
 import ImageView from '../node-views/ImageView';
+
+const imageCaretPluginKey = new PluginKey('marivell-image-caret');
 
 export interface EditableImageOptions {
   inline: boolean;
@@ -15,6 +19,52 @@ export const EditableImage = Image.extend<EditableImageOptions>({
       ...this.parent?.(),
       resolveImageSource: (src: string) => src,
     };
+  },
+
+  addProseMirrorPlugins() {
+    return [
+      ...(this.parent?.() ?? []),
+      new Plugin({
+        key: imageCaretPluginKey,
+        view(editorView: EditorView) {
+          let markedEl: HTMLElement | null = null;
+
+          const sync = (view: EditorView) => {
+            const { selection } = view.state;
+            let nextEl: HTMLElement | null = null;
+            if (selection.empty) {
+              const { $from } = selection;
+              const after = $from.nodeAfter;
+              if (after && after.type.name === 'image' && !$from.nodeBefore?.isText) {
+                const dom = view.nodeDOM($from.pos);
+                if (dom instanceof HTMLElement) {
+                  nextEl = dom;
+                }
+              }
+            }
+            if (markedEl && markedEl !== nextEl) {
+              markedEl.classList.remove('is-caret-before');
+            }
+            if (nextEl) {
+              nextEl.classList.add('is-caret-before');
+            }
+            markedEl = nextEl;
+          };
+
+          sync(editorView);
+
+          return {
+            update(view: EditorView) {
+              sync(view);
+            },
+            destroy() {
+              markedEl?.classList.remove('is-caret-before');
+              markedEl = null;
+            },
+          };
+        },
+      }),
+    ];
   },
 
   addNodeView() {

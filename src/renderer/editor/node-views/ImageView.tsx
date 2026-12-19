@@ -9,7 +9,7 @@ import { registerVirtualNodeView } from '../virtualization/activation-controller
 import { getCachedNodeHeight, setCachedNodeHeight } from '../virtualization/height-cache';
 import { getNodeHeightKey } from '../virtualization/height-measurer';
 import { deleteBlockNodeAndFocus } from '../block-node-cursor';
-import { isTouchDevice, useIsMobileLayout } from '../../platform';
+import { isTouchInteraction } from '../../platform';
 import { translate, useAppLanguage } from '../../i18n';
 import { useMountedEnter } from '../../utils/use-mounted-enter';
 import Icon from '../../components/icons';
@@ -85,15 +85,14 @@ function parseImageMarkdown(markdown: string): ParsedImageMarkdown | null {
 
 function ImageView({ editor, extension, getPos, node, selected, updateAttributes }: NodeViewProps) {
   useAppLanguage();
-  const isMobileLayout = useIsMobileLayout();
-  const useMobileActionSheet = isMobileLayout || isTouchDevice();
+  const useMobileActionSheet = isTouchInteraction();
   const [editing, setEditing] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetClosing, setSheetClosing] = useState(false);
   const sheetCloseTimerRef = useRef<number | null>(null);
   const sheetEntered = useMountedEnter(useMobileActionSheet && sheetOpen);
   const [isActive, setIsActive] = useState(() => typeof IntersectionObserver === 'undefined');
-  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const wrapperRef = useRef<HTMLElement | null>(null);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const editingRef = useRef(editing);
@@ -314,6 +313,10 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
   }, [closeMobileSheet, sheetOpen, useMobileActionSheet]);
 
   function commitDraft(): void {
+    if (!editor.isEditable) {
+      setEditing(false);
+      return;
+    }
     const nextImage = parseImageMarkdown(draft);
     if (!nextImage) {
       setEditing(false);
@@ -339,6 +342,9 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
 
   const handleDeleteImage = () => {
     closeMobileSheet();
+    if (!editor.isEditable) {
+      return;
+    }
     const position = typeof getPos === 'function' ? getPos() : null;
     if (typeof position === 'number') {
       deleteBlockNodeAndFocus(editor, position, node.nodeSize);
@@ -375,19 +381,25 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
                   {String(node.attrs.alt ?? '').trim() || translate('imageActions')}
                 </span>
               </div>
+              <div className="mobile-more-sheet__body">
               <div className="mobile-more-sheet__actions">
-                <button
-                  className="mobile-sheet-row"
-                  onClick={() => {
-                    closeMobileSheet();
-                    setIsActive(true);
-                    setEditing(true);
-                  }}
-                  type="button"
-                >
-                  <Icon name="source" />
-                  <span>{translate('editImageMarkdown')}</span>
-                </button>
+                {editor.isEditable ? (
+                  <button
+                    className="mobile-sheet-row"
+                    onClick={() => {
+                      closeMobileSheet();
+                      if (!editor.isEditable) {
+                        return;
+                      }
+                      setIsActive(true);
+                      setEditing(true);
+                    }}
+                    type="button"
+                  >
+                    <Icon name="source" />
+                    <span>{translate('editImageMarkdown')}</span>
+                  </button>
+                ) : null}
                 <button
                   className="mobile-sheet-row"
                   onClick={handleCopyImagePath}
@@ -396,14 +408,17 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
                   <Icon name="copy" />
                   <span>{translate('copyImagePath')}</span>
                 </button>
-                <button
-                  className="mobile-sheet-row is-danger"
-                  onClick={handleDeleteImage}
-                  type="button"
-                >
-                  <Icon name="cut" />
-                  <span>{translate('deleteImage')}</span>
-                </button>
+                {editor.isEditable ? (
+                  <button
+                    className="mobile-sheet-row is-danger"
+                    onClick={handleDeleteImage}
+                    type="button"
+                  >
+                    <Icon name="cut" />
+                    <span>{translate('deleteImage')}</span>
+                  </button>
+                ) : null}
+              </div>
               </div>
             </section>
           </>,
@@ -413,6 +428,7 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
 
   return (
     <NodeViewWrapper
+      as="span"
       ref={wrapperRef}
       className={`image-node ${selected ? 'is-selected' : ''} ${editing ? 'is-editing' : ''}`}
       onClick={(event: any) => {
@@ -423,7 +439,7 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
             event.preventDefault();
             event.stopPropagation();
             openMobileSheet();
-          } else {
+          } else if (editor.isEditable) {
             setEditing(true);
           }
         }

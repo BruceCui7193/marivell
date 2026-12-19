@@ -52,11 +52,31 @@ export function isTouchDevice(): boolean {
     return false;
   }
 
-  const coarsePointer =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(pointer: coarse)').matches;
+  if (isCapacitorNative()) {
+    return true;
+  }
+
+  const hasMatchMedia = typeof window.matchMedia === 'function';
+  const coarsePointer = hasMatchMedia && window.matchMedia('(pointer: coarse)').matches;
+  const finePointer = hasMatchMedia && window.matchMedia('(any-pointer: fine)').matches;
+
+  // Desktop Electron and laptops with touchscreens + mouse/trackpad have a fine pointer;
+  // do not classify them as touch-only devices just because maxTouchPoints > 0.
+  if (isElectronRuntime() || finePointer) {
+    return false;
+  }
 
   return coarsePointer || navigator.maxTouchPoints > 0;
+}
+
+/**
+ * True only when touch is the primary interaction model (native mobile apps or
+ * touch-only browsers). False on desktop Electron even when resized narrow or
+ * running on a touchscreen laptop, so desktop mouse/keyboard/context-menu
+ * behavior stays intact in narrow windows.
+ */
+export function isTouchInteraction(): boolean {
+  return isCapacitorNative() || isTouchDevice();
 }
 
 export function isMobileLayoutViewport(breakpointPx = 768): boolean {
@@ -72,7 +92,7 @@ export function isMobileLayoutViewport(breakpointPx = 768): boolean {
   const shortSide = Math.min(width, height);
   const androidCompact =
     isAndroidRuntime() && (width <= 900 || height <= 520 || shortSide <= 600);
-  const touchShortViewport = isTouchDevice() && height <= 520;
+  const touchShortViewport = isTouchInteraction() && height <= 520;
 
   return mediaMatches || androidCompact || touchShortViewport;
 }
@@ -82,6 +102,7 @@ export function syncMobileLayoutAttributes(breakpointPx = 768): boolean {
   if (typeof document !== 'undefined' && document.documentElement) {
     const root = document.documentElement;
     root.dataset.mobileLayout = isMobile ? 'true' : 'false';
+    root.dataset.touchInteraction = isTouchInteraction() ? 'true' : 'false';
     const isLandscape =
       isMobile &&
       window.innerWidth > window.innerHeight &&

@@ -26,6 +26,7 @@ export interface ContextMenuSeparator {
 export type ContextMenuEntry = ContextMenuItem | ContextMenuSeparator;
 
 export interface ContextMenuState {
+  id?: number;
   x: number;
   y: number;
   items: ContextMenuEntry[];
@@ -36,19 +37,38 @@ interface ContextMenuProps {
   onClose: () => void;
 }
 
+interface ClosingContextMenu {
+  key: string;
+  menu: ContextMenuState;
+  pos: { x: number; y: number };
+  origin: string;
+}
+
+const CONTEXT_MENU_EXIT_MS = 160;
+
 function isItem(entry: ContextMenuEntry): entry is ContextMenuItem {
   return !('separator' in entry && entry.separator);
 }
 
-export default function ContextMenu({ menu, onClose }: ContextMenuProps) {
+function getMenuKey(menu: ContextMenuState, fallbackId: number): string {
+  return menu.id !== undefined ? `cm-${menu.id}` : `cm-fallback-${fallbackId}`;
+}
+
+interface ActiveContextMenuProps {
+  menu: ContextMenuState;
+  onClose: () => void;
+  onLayoutReport: (pos: { x: number; y: number }, origin: string) => void;
+}
+
+function ActiveContextMenu({ menu, onClose, onLayoutReport }: ActiveContextMenuProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const openedAtRef = useRef(0);
-  const [pos, setPos] = useState({ x: 0, y: 0 });
+  const [pos, setPos] = useState({ x: menu.x, y: menu.y });
   const [origin, setOrigin] = useState('top left');
-  const entered = useMountedEnter(Boolean(menu));
+  const entered = useMountedEnter(true);
 
   const clampMenuPosition = useCallback(() => {
-    if (!menu || !rootRef.current) {
+    if (!rootRef.current) {
       return;
     }
 
@@ -66,27 +86,20 @@ export default function ContextMenu({ menu, onClose }: ContextMenuProps) {
     const x = Math.min(menu.x, viewportWidth - rect.width - pad);
     const nextX = Math.max(pad, x);
     const nextY = Math.max(pad, Math.min(y, viewportHeight - Math.min(rect.height, maxH) - pad));
+    const nextOrigin = `${nextY + rect.height > viewportHeight - pad ? 'bottom' : 'top'} ${
+      nextX + rect.width > viewportWidth - pad ? 'right' : 'left'
+    }`;
     setPos({ x: nextX, y: nextY });
-    setOrigin(
-      `${nextY + rect.height > viewportHeight - pad ? 'bottom' : 'top'} ${
-        nextX + rect.width > viewportWidth - pad ? 'right' : 'left'
-      }`,
-    );
-  }, [menu]);
+    setOrigin(nextOrigin);
+    onLayoutReport({ x: nextX, y: nextY }, nextOrigin);
+  }, [menu, onLayoutReport]);
 
   useLayoutEffect(() => {
-    if (!menu) {
-      return;
-    }
     openedAtRef.current = performance.now();
     clampMenuPosition();
-  }, [clampMenuPosition, menu]);
+  }, [clampMenuPosition]);
 
   useEffect(() => {
-    if (!menu) {
-      return;
-    }
-
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -131,13 +144,9 @@ export default function ContextMenu({ menu, onClose }: ContextMenuProps) {
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('resize', onResize);
     };
-  }, [clampMenuPosition, menu, onClose]);
+  }, [clampMenuPosition, onClose]);
 
-  if (!menu) {
-    return null;
-  }
-
-  return createPortal(
+  return (
     <div
       ref={rootRef}
       className={clsx('context-menu', !entered && 'is-entering')}
@@ -179,7 +188,129 @@ export default function ContextMenu({ menu, onClose }: ContextMenuProps) {
           </button>
         );
       })}
-    </div>,
+    </div>
+  );
+}
+
+export default function ContextMenu({ menu, onClose }: ContextMenuProps) {
+  const fallbackIdRef = useRef(0);
+  const lastLayoutRef = useRef<{ key: string; pos: { x: number; y: number }; origin: string } | null>(null);
+  const previousRef = useRef<{
+    key: string;
+    menu: ContextMenuState;
+    pos: { x: number; y: number };
+    origin: string;
+  } | null>(null);
+  const [closingMenus, setClosingMenus] = useState<ClosingContextMenu[]>([]);
+  const timersRef = useRef<Map<string, number>>(new Map());
+
+  const activeKey = menu
+    ? getMenuKey(menu, previousRef.current?.menu === menu ? fallbackIdRef.current : (fallbackIdRef.current += 1))
+    : null;
+
+  const handleLayoutReport = useCallback(
+    (pos: { x: number; y: number }, origin: string) => {
+      if (!activeKey) {
+        return;
+      }
+      lastLayoutRef.current = { key: activeKey, pos, origin };
+      if (previousRef.current && previousRef.current.key === activeKey) {
+        previousRef.current.pos = pos;
+        previousRef.current.origin = origin;
+      }
+    },
+    [activeKey],
+  );
+
+  useEffect(() => {
+    const prev = previousRef.current;
+    if (prev && prev.key !== activeKey) {
+      const closingEntry: ClosingContextMenu = {
+        key: `${prev.key}-closing-${Date.now()}`,
+        menu: prev.menu,
+        pos: prev.pos,
+        origin: prev.origin,
+      };
+      setClosingMenus((current) => [...current.slice(-2), closingEntry]);
+      const timerId = window.setTimeout(() => {
+        timersRef.current.delete(closingEntry.key);
+        setClosingMenus((current) => current.filter((item) => item.key !== closingEntry.key));
+      }, CONTEXT_MENU_EXIT_MS);
+      timersRef.current.set(closingEntry.key, timerId);
+    }
+
+    if (menu && activeKey) {
+      const measured = lastLayoutRef.current?.key === activeKey ? lastLayoutRef.current : null;
+      previousRef.current = {
+        key: activeKey,
+        menu,
+        pos: measured?.pos ?? { x: menu.x, y: menu.y },
+        origin: measured?.origin ?? 'top left',
+      };
+    } else {
+      previousRef.current = null;
+    }
+  }, [activeKey, menu]);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  if (!menu && closingMenus.length === 0) {
+    return null;
+  }
+
+  return createPortal(
+    <>
+      {closingMenus.map((closing) => (
+        <div
+          key={closing.key}
+          aria-hidden="true"
+          className="context-menu is-closing"
+          role="presentation"
+          style={{ left: closing.pos.x, top: closing.pos.y, transformOrigin: closing.origin }}
+        >
+          {closing.menu.items.map((entry) => {
+            if (!isItem(entry)) {
+              return <div className="context-menu__separator" key={entry.id} role="separator" />;
+            }
+            return (
+              <button
+                key={entry.id}
+                className={clsx(
+                  'context-menu__item',
+                  entry.disabled && 'is-disabled',
+                  entry.danger && 'is-danger',
+                )}
+                disabled
+                tabIndex={-1}
+                type="button"
+              >
+                <span className="context-menu__icon">
+                  {entry.icon ? <Icon name={entry.icon} /> : null}
+                </span>
+                <span className="context-menu__label">{entry.label}</span>
+                {entry.shortcut ? <span className="context-menu__shortcut">{entry.shortcut}</span> : null}
+              </button>
+            );
+          })}
+        </div>
+      ))}
+      {menu && activeKey ? (
+        <ActiveContextMenu
+          key={activeKey}
+          menu={menu}
+          onClose={onClose}
+          onLayoutReport={handleLayoutReport}
+        />
+      ) : null}
+    </>,
     document.body,
   );
 }

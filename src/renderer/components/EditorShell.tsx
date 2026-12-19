@@ -21,7 +21,7 @@ import type { DocumentStats, EditorDocumentState } from '../App';
 import type { GlassEffect, ThemePalette } from '../theme';
 import Toolbar from './Toolbar';
 import MobileToolbar from './MobileToolbar';
-import { exitAndroidApp, isAndroidRuntime, isTouchDevice, useIsMobileLayout } from '../platform';
+import { exitAndroidApp, isAndroidRuntime, isTouchInteraction, useIsMobileLayout } from '../platform';
 import StatusBar from './StatusBar';
 import Sidebar from './Sidebar';
 import SourceEditor, { type SourceCursorInfo } from './SourceEditor';
@@ -1230,8 +1230,8 @@ export default function EditorShell({
   const lastAnchorRestoredScrollTopRef = useRef<number | null>(null);
   const keepAtBottomRef = useRef(false);
   const isMobileLayout = useIsMobileLayout();
-  const isMobileLayoutRef = useRef(isMobileLayout);
-  isMobileLayoutRef.current = isMobileLayout;
+  const prevMobileLayoutRef = useRef(isMobileLayout);
+  const contextMenuIdRef = useRef(0);
   const [toolbarVisible, setToolbarVisible] = useState(() => {
     return window.localStorage.getItem('markdown-editor-toolbar') !== 'hidden';
   });
@@ -1241,6 +1241,59 @@ export default function EditorShell({
     }
     return window.localStorage.getItem('markdown-editor-sidebar') !== 'hidden';
   });
+
+  useEffect(() => {
+    if (isMobileLayout && !prevMobileLayoutRef.current) {
+      setSidebarVisible(false);
+    }
+    prevMobileLayoutRef.current = isMobileLayout;
+  }, [isMobileLayout]);
+
+  useEffect(() => {
+    const root = window.document.documentElement;
+    if (isMobileLayout) {
+      root.style.removeProperty('--desktop-toolbar-height');
+      root.style.removeProperty('--desktop-statusbar-height');
+      return;
+    }
+
+    const syncChromeHeights = () => {
+      const toolbarEl = window.document.querySelector<HTMLElement>('.toolbar');
+      const statusEl = window.document.querySelector<HTMLElement>('.status-bar');
+      const nextToolbarHeight =
+        toolbarVisible && toolbarEl ? Math.round(toolbarEl.getBoundingClientRect().height) : 0;
+      const nextStatusHeight = statusEl ? Math.round(statusEl.getBoundingClientRect().height) : 0;
+      const prevToolbar = root.style.getPropertyValue('--desktop-toolbar-height');
+      const prevStatus = root.style.getPropertyValue('--desktop-statusbar-height');
+      const toolbarVal = `${nextToolbarHeight}px`;
+      const statusVal = `${nextStatusHeight}px`;
+      if (prevToolbar !== toolbarVal) {
+        root.style.setProperty('--desktop-toolbar-height', toolbarVal);
+      }
+      if (prevStatus !== statusVal) {
+        root.style.setProperty('--desktop-statusbar-height', statusVal);
+      }
+      if (prevToolbar !== toolbarVal || prevStatus !== statusVal) {
+        window.dispatchEvent(new Event('marivell:editor-font-scale-applied'));
+      }
+    };
+
+    syncChromeHeights();
+    const rafId = window.requestAnimationFrame(syncChromeHeights);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncChromeHeights) : null;
+    const toolbarEl = window.document.querySelector<HTMLElement>('.toolbar');
+    const statusEl = window.document.querySelector<HTMLElement>('.status-bar');
+    if (ro) {
+      if (toolbarEl) ro.observe(toolbarEl);
+      if (statusEl) ro.observe(statusEl);
+    }
+    window.addEventListener('resize', syncChromeHeights);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener('resize', syncChromeHeights);
+    };
+  }, [isMobileLayout, toolbarVisible]);
   const [sidebarTab, setSidebarTab] = useState<'files' | 'outline'>('files');
   const [sourceMode, setSourceMode] = useState(() => {
     return window.localStorage.getItem('markdown-editor-source-mode') === 'true';
@@ -1742,7 +1795,7 @@ export default function EditorShell({
     const link = target?.closest('a[href]') as HTMLAnchorElement | null;
 
     if (link) {
-      if (isMobileLayoutRef.current || isTouchDevice()) {
+      if (isTouchInteraction()) {
         const href = link.getAttribute('href') || link.href || '';
         if (href) {
           event.preventDefault();
@@ -1786,7 +1839,7 @@ export default function EditorShell({
           const target = event.target as HTMLElement | null;
           if (
             target?.closest("ul[data-type='taskList'] li > label") &&
-            (isMobileLayoutRef.current || isTouchDevice()) &&
+            isTouchInteraction() &&
             window.document.documentElement.dataset.keyboardOpen !== 'true'
           ) {
             suppressTaskKeyboardUntilRef.current = performance.now() + 400;
@@ -1794,7 +1847,7 @@ export default function EditorShell({
           return false;
         },
         click: (_view: TiptapEditor['view'], event: globalThis.MouseEvent) => {
-          if (!(isMobileLayoutRef.current || isTouchDevice())) {
+          if (!isTouchInteraction()) {
             return false;
           }
           const target = event.target as HTMLElement | null;
@@ -1862,7 +1915,7 @@ export default function EditorShell({
       armSkipNextDocChange();
 
       ensureEditableSelectionAtDocumentStart(nextEditor);
-      if (!isAndroidRuntime() && !isTouchDevice() && !isMobileLayoutRef.current) {
+      if (!isAndroidRuntime() && !isTouchInteraction()) {
         nextEditor.commands.focus('start');
       }
     },
@@ -4021,8 +4074,7 @@ export default function EditorShell({
           sourceModeRef.current ||
           !editor.isEditable ||
           isAndroidRuntime() ||
-          isTouchDevice() ||
-          isMobileLayoutRef.current
+          isTouchInteraction()
         ) {
           return;
         }
@@ -4461,7 +4513,7 @@ export default function EditorShell({
           return;
         }
 
-        const suppressAutoFocus = isMobileLayout || isTouchDevice();
+        const suppressAutoFocus = isTouchInteraction();
         if (!suppressAutoFocus) {
           input.focus({ preventScroll: true });
         }
@@ -4760,7 +4812,7 @@ export default function EditorShell({
         return;
       }
 
-      const suppressAutoFocus = isMobileLayout || isTouchDevice();
+      const suppressAutoFocus = isTouchInteraction();
 
       if (sourceModeRef.current) {
         const input = sourceTextareaRef.current;
@@ -5259,7 +5311,7 @@ export default function EditorShell({
 
     if (!currentSourceMode) {
       if (
-        (isMobileLayout || isTouchDevice()) &&
+        isTouchInteraction() &&
         window.document.activeElement instanceof HTMLElement
       ) {
         window.document.activeElement.blur();
@@ -6108,7 +6160,10 @@ export default function EditorShell({
 
   const handleFrameMouseDown = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
-      const touchEnvironment = isMobileLayout || isTouchDevice();
+      if (event.button !== 0) {
+        return;
+      }
+      const touchEnvironment = isTouchInteraction();
       if (sourceMode) {
         if (event.target === event.currentTarget) {
           if (touchEnvironment) {
@@ -6129,10 +6184,12 @@ export default function EditorShell({
       }
 
       const editorSurface = editorHostRef.current?.querySelector('.ProseMirror');
+      const editorContentWrapper = editorHostRef.current?.firstElementChild;
 
       if (
         event.target === event.currentTarget ||
         event.target === editorHostRef.current ||
+        event.target === editorContentWrapper ||
         event.target === editorSurface
       ) {
         // On touch devices, never hijack mousedown while a text range is selected
@@ -6296,15 +6353,17 @@ export default function EditorShell({
 
   const handleSourceContextMenu = useCallback(
     (event: React.MouseEvent<HTMLTextAreaElement>) => {
-      // On mobile/touch devices, allow native long-press text selection,
+      // On touch-primary devices (Android/iOS), allow native long-press text selection,
       // draggable selection handles, and native Cut/Copy/Paste ActionMode.
-      if (isMobileLayout || isTouchDevice()) {
+      if (isTouchInteraction()) {
         return;
       }
       event.preventDefault();
       event.stopPropagation();
       const textarea = event.currentTarget;
+      contextMenuIdRef.current += 1;
       setContextMenu({
+        id: contextMenuIdRef.current,
         x: event.clientX,
         y: event.clientY,
         items: buildSourceContextMenu({
@@ -6316,12 +6375,12 @@ export default function EditorShell({
         }),
       });
     },
-    [handleGoToLine, isMobileLayout, openSearchPanel, toggleSourceModeWithTransition],
+    [handleGoToLine, openSearchPanel, toggleSourceModeWithTransition],
   );
 
   const handleVisualContextMenu = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      if (isMobileLayout || isTouchDevice()) {
+      if (isTouchInteraction()) {
         return;
       }
       const target = event.target as HTMLElement | null;
@@ -6336,7 +6395,9 @@ export default function EditorShell({
       event.preventDefault();
       event.stopPropagation();
 
+      contextMenuIdRef.current += 1;
       setContextMenu({
+        id: contextMenuIdRef.current,
         x: event.clientX,
         y: event.clientY,
         items: buildVisualContextMenu({
@@ -6348,7 +6409,7 @@ export default function EditorShell({
         }),
       });
     },
-    [editor, handleInsertImage, isMobileLayout, openSearchPanel, toggleSourceModeWithTransition],
+    [editor, handleInsertImage, openSearchPanel, toggleSourceModeWithTransition],
   );
 
   const handleToggleSidebar = useCallback(() => {
@@ -6385,7 +6446,7 @@ export default function EditorShell({
         const keyboardWasOpen =
           window.document.documentElement.dataset.keyboardOpen === 'true';
         const shouldFocusOnJump =
-          !(isMobileLayoutRef.current || isAndroidRuntime() || isTouchDevice()) ||
+          !(isAndroidRuntime() || isTouchInteraction()) ||
           keyboardWasOpen;
         jumpSourceToOffset(lineStart, lineEnd, { focus: shouldFocusOnJump });
         return;
@@ -6400,7 +6461,7 @@ export default function EditorShell({
       const keyboardWasOpen =
         window.document.documentElement.dataset.keyboardOpen === 'true';
       const shouldFocusOnJump =
-        !(isMobileLayoutRef.current || isAndroidRuntime() || isTouchDevice()) ||
+        !(isAndroidRuntime() || isTouchInteraction()) ||
         keyboardWasOpen;
       void (async () => {
         try {

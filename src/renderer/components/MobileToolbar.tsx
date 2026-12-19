@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
+  type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
@@ -32,6 +33,23 @@ import {
   type ThemePalette,
 } from '../theme';
 import { useMountedEnter } from '../utils/use-mounted-enter';
+import { isTouchInteraction } from '../platform';
+
+function handleHorizontalWheel(event: ReactWheelEvent<HTMLDivElement>): void {
+  const el = event.currentTarget;
+  if (el.scrollWidth <= el.clientWidth + 1) {
+    return;
+  }
+  const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+  if (delta === 0) {
+    return;
+  }
+  const prev = el.scrollLeft;
+  el.scrollLeft += delta;
+  if (el.scrollLeft !== prev) {
+    event.preventDefault();
+  }
+}
 
 export interface MobileToolbarProps {
   editor: Editor | null;
@@ -583,7 +601,9 @@ function useSheetDrag(enabled: boolean, onDismiss: () => void): MobileSheetDrag 
           return;
         }
 
-        if (deltaY <= 0 || (!gesture.forcedFromDragControl && sheet.scrollTop > 0)) {
+        const scrollEl =
+          sheet.querySelector<HTMLElement>('.mobile-more-sheet__body') ?? sheet;
+        if (deltaY <= 0 || (!gesture.forcedFromDragControl && scrollEl.scrollTop > 0)) {
           gesture.cancelled = true;
           return;
         }
@@ -695,6 +715,9 @@ function MobileToolbar({
     () => document.documentElement.dataset.keyboardOpen === 'true',
   );
   const [savePulse, setSavePulse] = useState(false);
+  const showDesktopBarScrollButtons = !isTouchInteraction();
+  const formatScrollerRef = useRef<HTMLDivElement | null>(null);
+  const [formatScrollState, setFormatScrollState] = useState({ left: false, right: false });
   const linkInputRef = useRef<HTMLInputElement | null>(null);
   const moreCloseTimerRef = useRef<number | null>(null);
   const linkCloseTimerRef = useRef<number | null>(null);
@@ -1375,6 +1398,7 @@ function MobileToolbar({
               </span>
             </div>
 
+            <div className="mobile-more-sheet__body">
             {stats ? (
               <div className="mobile-stats-strip" aria-label={translate('document')}>
                 <span>{stats.lines} {translate('lines')}</span>
@@ -1398,7 +1422,7 @@ function MobileToolbar({
               </div>
             ) : null}
 
-            <div className="mobile-more-sheet__actions">
+            <div className="mobile-more-sheet__actions mobile-more-sheet__actions--grid">
               {onNewDocument ? (
                 <button
                   className="mobile-sheet-row"
@@ -1619,6 +1643,7 @@ function MobileToolbar({
               <div
                 aria-label={paletteSectionLabel}
                 className="mobile-palette-strip"
+                onWheel={handleHorizontalWheel}
                 role="group"
               >
                 {THEME_PALETTE_OPTIONS.map((option) => {
@@ -1645,6 +1670,7 @@ function MobileToolbar({
                   );
                 })}
               </div>
+            </div>
             </div>
           </section>
         </>,
@@ -1785,6 +1811,7 @@ function MobileToolbar({
             <div className="mobile-more-sheet__header">
               <span className="mobile-more-sheet__title">{labels.link}</span>
             </div>
+            <div className="mobile-more-sheet__body">
             {linkActionHref ? (
               <div className="mobile-link-action-sheet__url">{linkActionHref}</div>
             ) : null}
@@ -1803,20 +1830,22 @@ function MobileToolbar({
                 <Icon name="link" />
                 <span>{translate('linkOpen')}</span>
               </button>
-              <button
-                className="mobile-sheet-row"
-                onClick={() => {
-                  const href = linkActionHref ?? '';
-                  closeLinkAction();
-                  setLinkDraft(href || 'https://');
-                  setLinkClosing(false);
-                  setLinkOpen(true);
-                }}
-                type="button"
-              >
-                <Icon name="source" />
-                <span>{translate('linkEdit')}</span>
-              </button>
+              {!readOnly ? (
+                <button
+                  className="mobile-sheet-row"
+                  onClick={() => {
+                    const href = linkActionHref ?? '';
+                    closeLinkAction();
+                    setLinkDraft(href || 'https://');
+                    setLinkClosing(false);
+                    setLinkOpen(true);
+                  }}
+                  type="button"
+                >
+                  <Icon name="source" />
+                  <span>{translate('linkEdit')}</span>
+                </button>
+              ) : null}
               <button
                 className="mobile-sheet-row"
                 onClick={() => {
@@ -1834,17 +1863,20 @@ function MobileToolbar({
                 <Icon name="copy" />
                 <span>{translate('linkCopy')}</span>
               </button>
-              <button
-                className="mobile-sheet-row is-danger"
-                onClick={() => {
-                  closeLinkAction();
-                  visualChain()?.extendMarkRange('link').unsetLink().run();
-                }}
-                type="button"
-              >
-                <Icon name="cut" />
-                <span>{translate('linkRemove')}</span>
-              </button>
+              {!readOnly ? (
+                <button
+                  className="mobile-sheet-row is-danger"
+                  onClick={() => {
+                    closeLinkAction();
+                    visualChain()?.extendMarkRange('link').unsetLink().run();
+                  }}
+                  type="button"
+                >
+                  <Icon name="cut" />
+                  <span>{translate('linkRemove')}</span>
+                </button>
+              ) : null}
+            </div>
             </div>
           </section>
         </>,
@@ -1898,6 +1930,7 @@ function MobileToolbar({
             <div className="mobile-more-sheet__header">
               <span className="mobile-more-sheet__title">{translate('tableEditing')}</span>
             </div>
+            <div className="mobile-more-sheet__body">
             <div className="mobile-more-sheet__actions">
               <button
                 className="mobile-sheet-row"
@@ -1956,6 +1989,7 @@ function MobileToolbar({
                 <span>{translate('deleteTable')}</span>
               </button>
             </div>
+            </div>
           </section>
         </>,
         document.body,
@@ -1970,6 +2004,80 @@ function MobileToolbar({
     (sourceMode
       ? isSourceCursorInMath(getSourceTextarea())
       : editor?.state.selection.$from.parent.type.name === 'inlineMath');
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (inMathContext) {
+      root.dataset.latexBarOpen = 'true';
+      const rafId = window.requestAnimationFrame(() => {
+        const latexBar = document.querySelector<HTMLElement>('.mobile-latex-bar');
+        const frame = document.querySelector<HTMLElement>('.editor-frame');
+        if (!latexBar || !frame) {
+          return;
+        }
+        const barTop = latexBar.getBoundingClientRect().top;
+        if (!sourceMode && editor && !editor.isDestroyed) {
+          try {
+            const coords = editor.view.coordsAtPos(editor.state.selection.from);
+            if (coords.bottom > barTop - 12) {
+              frame.scrollTop += coords.bottom - (barTop - 20);
+            }
+          } catch {
+            // ignore transient selection coord errors
+          }
+        }
+      });
+      return () => {
+        window.cancelAnimationFrame(rafId);
+      };
+    }
+    delete root.dataset.latexBarOpen;
+    return undefined;
+  }, [editor, inMathContext, sourceMode]);
+
+  const updateFormatScrollState = useCallback(() => {
+    const el = formatScrollerRef.current;
+    if (!el) {
+      return;
+    }
+    const left = el.scrollLeft > 4;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setFormatScrollState((current) =>
+      current.left === left && current.right === right ? current : { left, right },
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!showDesktopBarScrollButtons || readOnly) {
+      return;
+    }
+    const el = formatScrollerRef.current;
+    if (!el) {
+      return;
+    }
+    updateFormatScrollState();
+    const ro = new ResizeObserver(updateFormatScrollState);
+    ro.observe(el);
+    window.addEventListener('resize', updateFormatScrollState);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', updateFormatScrollState);
+    };
+  }, [readOnly, showDesktopBarScrollButtons, sourceMode, updateFormatScrollState]);
+
+  const scrollFormatBarBy = useCallback((delta: number) => {
+    const el = formatScrollerRef.current;
+    if (!el) {
+      return;
+    }
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      delete document.documentElement.dataset.latexBarOpen;
+    };
+  }, []);
 
   const visualActions = (
     <>
@@ -2260,7 +2368,7 @@ function MobileToolbar({
           role="toolbar"
           aria-label={translate('latexSymbols')}
         >
-          <div className="mobile-latex-bar__scroller">
+          <div className="mobile-latex-bar__scroller" onWheel={handleHorizontalWheel}>
             {LATEX_QUICK_SYMBOLS.map((item) => (
               <span className="mobile-latex-bar__item" key={item.id}>
                 <button
@@ -2285,9 +2393,52 @@ function MobileToolbar({
 
       {!readOnly ? (
         <div className="mobile-format-bar" role="toolbar" aria-label={translate('textStyle')}>
-          <div className="mobile-format-bar__scroller">
+          {showDesktopBarScrollButtons && formatScrollState.left ? (
+            <button
+              aria-label={appLanguage === 'en' ? 'Scroll toolbar left' : '向左滚动工具栏'}
+              className="mobile-format-bar__nav mobile-format-bar__nav--left"
+              onClick={() => scrollFormatBarBy(-220)}
+              onMouseDown={preventEditorBlur}
+              type="button"
+            >
+              <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 16 16" width="16">
+                <path
+                  d="M10 3.5L5.5 8L10 12.5"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.8"
+                />
+              </svg>
+            </button>
+          ) : null}
+          <div
+            ref={formatScrollerRef}
+            className="mobile-format-bar__scroller"
+            onScroll={showDesktopBarScrollButtons ? updateFormatScrollState : undefined}
+            onWheel={handleHorizontalWheel}
+          >
             {sourceMode ? sourceActions : visualActions}
           </div>
+          {showDesktopBarScrollButtons && formatScrollState.right ? (
+            <button
+              aria-label={appLanguage === 'en' ? 'Scroll toolbar right' : '向右滚动工具栏'}
+              className="mobile-format-bar__nav mobile-format-bar__nav--right"
+              onClick={() => scrollFormatBarBy(220)}
+              onMouseDown={preventEditorBlur}
+              type="button"
+            >
+              <svg aria-hidden="true" fill="none" height="16" viewBox="0 0 16 16" width="16">
+                <path
+                  d="M6 3.5L10.5 8L6 12.5"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.8"
+                />
+              </svg>
+            </button>
+          ) : null}
           <div
             className={clsx(
               'mobile-format-bar__dismiss-wrap',

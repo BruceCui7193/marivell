@@ -448,14 +448,16 @@ public class MarivellNativePlugin extends Plugin {
         final boolean useHtml = "html".equals(format) && html != null && !html.isEmpty();
         final String extension = useHtml ? ".html" : ".md";
         final String mimeType = useHtml ? "text/html" : "text/markdown";
-        final String safeName = safeFileBaseName(safeTitle, "Marivell");
+        final String safeName = safeFileBaseName(safeTitle, "Marivell")
+            .replaceFirst("(?i)\\.(?:md|markdown|html|htm)$", "");
+        final String shareFileName = (safeName.isEmpty() ? "Marivell" : safeName) + extension;
         final String content = useHtml ? html : (markdown == null ? "" : markdown);
 
         IO_EXECUTOR.execute(() -> {
             try {
                 File shareDirectory = getShareDirectory(context);
                 cleanupStaleShareFiles(shareDirectory);
-                File file = uniqueExportFile(shareDirectory, safeName + extension);
+                File file = uniqueExportFile(shareDirectory, shareFileName);
                 try (FileOutputStream output = new FileOutputStream(file)) {
                     output.write(content.getBytes(StandardCharsets.UTF_8));
                     output.flush();

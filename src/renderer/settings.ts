@@ -39,17 +39,17 @@ export const DEFAULT_CUSTOM_COLORS: CustomColorSettings = {
 };
 
 export const DEFAULT_FROSTED_GLASS: FrostedGlassSettings = {
-  blur: 9,
+  blur: 22,
   saturation: 145,
-  brightness: 104,
-  fillOpacity: 0.26,
+  brightness: 103,
+  fillOpacity: 0.78,
 };
 
 export const DEFAULT_LIQUID_GLASS: LiquidGlassSettings = {
-  blurAmount: 7,
-  glassThickness: 180,
-  refractiveIndex: 3,
-  specularOpacity: 0.9,
+  blurAmount: 1.1,
+  glassThickness: 96,
+  refractiveIndex: 1.62,
+  specularOpacity: 0.48,
 };
 
 export const DEFAULT_GLASS_CUSTOMIZATION: GlassCustomizationSettings = {
