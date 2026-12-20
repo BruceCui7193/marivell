@@ -1222,11 +1222,16 @@ async function mountEditorShell(source: string): Promise<MountedEditorShell> {
       } as any,
     ),
   );
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  const editor = (window as unknown as Record<string, unknown>).__marivellEditor as Editor | undefined;
+  const mountDeadline = Date.now() + 5000;
+  let editor = (window as unknown as Record<string, unknown>).__marivellEditor as Editor | undefined;
+  while (!editor && Date.now() < mountDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    editor = (window as unknown as Record<string, unknown>).__marivellEditor as Editor | undefined;
+  }
   if (!editor) {
     throw new Error('EditorShell did not mount an editor');
   }
+  await new Promise((resolve) => setTimeout(resolve, 250));
 
   return {
     root,
