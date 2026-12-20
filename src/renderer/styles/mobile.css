@@ -1561,7 +1561,8 @@
 
 :root[data-mobile-layout='true'] .search-panel {
   top: calc(var(--mobile-header-height) + env(safe-area-inset-top, 0px) + 8px);
-  width: calc(100vw - 24px);
+  width: min(100%, calc(100vw - 24px));
+  max-width: 100%;
   margin: 4px auto 10px;
   padding: 10px;
   border-radius: 14px;
@@ -1581,6 +1582,7 @@
 }
 
 :root[data-mobile-layout='true'] .search-panel__row {
+  min-width: 0;
   gap: 6px;
   flex-wrap: wrap;
 }

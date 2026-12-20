@@ -207,6 +207,15 @@ async function main() {
       'portaled toolbar dropdowns stack above sidebar and toolbar',
       menuZ > sidebarZ && menuZ > toolbarZ && submenuZ > sidebarZ && submenuZ > toolbarZ && themePanelZ > sidebarZ && themePanelZ > toolbarZ,
     );
+    assert(
+      'editor-frame disables horizontal scrolling while keeping vertical scrolling',
+      /\.editor-frame\s*\{[^}]*overflow-x:\s*hidden;[^}]*overflow-y:\s*auto;/.test(css),
+    );
+    const mobileCss = readFileSync(path.resolve(process.cwd(), 'src/renderer/styles/mobile.css'), 'utf8');
+    assert(
+      'mobile search-panel width is bounded to parent content width to prevent horizontal overflow',
+      /:root\[data-mobile-layout='true'\] \.search-panel\s*\{[^}]*width:\s*min\(100%,\s*calc\(100vw - 24px\)\)/.test(mobileCss),
+    );
   }
 
   console.log(`\n${'='.repeat(48)}`);
