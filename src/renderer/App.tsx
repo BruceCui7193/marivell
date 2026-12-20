@@ -857,50 +857,48 @@ export default function App() {
           themePalette={themePalette}
         />
       </Suspense>
-      {settingsOpen ? (
-        <SettingsDialog
-          customColors={customColors}
-          customColorsEnabled={customColorsEnabled}
-          editorZoom={editorZoom}
-          frostedGlass={frostedGlass}
-          glassCustomization={glassCustomization}
-          glassEffect={glassEffect}
-          gradient={gradient}
-          liquidGlass={liquidGlass}
-          sourceWordWrap={sourceWordWrap}
-          onClose={() => setSettingsOpen(false)}
-          onSetEditorZoom={setEditorZoom}
-          onSetSourceWordWrap={setSourceWordWrap}
-          onSetCustomColors={(colors) => {
-            setCustomColorsEnabled(true);
-            saveCustomColorsEnabled(true);
-            setCustomColors(colors);
-          }}
-          onSetCustomColorsEnabled={(enabled) => {
-            setCustomColorsEnabled(enabled);
-            saveCustomColorsEnabled(enabled);
-          }}
-          onSetFrostedGlass={setFrostedGlass}
-          onSetGlassCustomization={setGlassCustomization}
-          onSetGlassEffect={setGlassEffect}
-          onSetGradient={setGradient}
-          onSetLiquidGlass={setLiquidGlass}
-          onSetTheme={setTheme}
-          onSetThemePalette={handleSetThemePalette}
-          theme={theme}
-          themePalette={themePalette}
-        />
-      ) : null}
-      {discardConfirm ? (
-        <AppDialog
-          buttons={discardConfirm.buttons}
-          cancelValue={discardConfirm.cancelValue}
-          detail={discardConfirm.detail}
-          message={discardConfirm.message}
-          onResolve={resolveDiscardConfirm}
-          title={discardConfirm.title}
-        />
-      ) : null}
+      <SettingsDialog
+        open={settingsOpen}
+        customColors={customColors}
+        customColorsEnabled={customColorsEnabled}
+        editorZoom={editorZoom}
+        frostedGlass={frostedGlass}
+        glassCustomization={glassCustomization}
+        glassEffect={glassEffect}
+        gradient={gradient}
+        liquidGlass={liquidGlass}
+        sourceWordWrap={sourceWordWrap}
+        onClose={() => setSettingsOpen(false)}
+        onSetEditorZoom={setEditorZoom}
+        onSetSourceWordWrap={setSourceWordWrap}
+        onSetCustomColors={(colors) => {
+          setCustomColorsEnabled(true);
+          saveCustomColorsEnabled(true);
+          setCustomColors(colors);
+        }}
+        onSetCustomColorsEnabled={(enabled) => {
+          setCustomColorsEnabled(enabled);
+          saveCustomColorsEnabled(enabled);
+        }}
+        onSetFrostedGlass={setFrostedGlass}
+        onSetGlassCustomization={setGlassCustomization}
+        onSetGlassEffect={setGlassEffect}
+        onSetGradient={setGradient}
+        onSetLiquidGlass={setLiquidGlass}
+        onSetTheme={setTheme}
+        onSetThemePalette={handleSetThemePalette}
+        theme={theme}
+        themePalette={themePalette}
+      />
+      <AppDialog
+        open={Boolean(discardConfirm)}
+        buttons={discardConfirm?.buttons}
+        cancelValue={discardConfirm?.cancelValue}
+        detail={discardConfirm?.detail}
+        message={discardConfirm?.message}
+        onResolve={resolveDiscardConfirm}
+        title={discardConfirm?.title}
+      />
       {exportStatus ? <div className="app-exporting">{exportStatus.message}</div> : null}
     </>
   );

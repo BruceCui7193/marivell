@@ -9,7 +9,7 @@ import { setCachedNodeHeight } from '../virtualization/height-cache';
 import { getNodeHeightKey } from '../virtualization/height-measurer';
 import { isTouchInteraction } from '../../platform';
 import { translate, useAppLanguage } from '../../i18n';
-import { useMountedEnter } from '../../utils/use-mounted-enter';
+import { useAnimatedPresence, useMountedEnter } from '../../utils/use-mounted-enter';
 
 const SHEET_EXIT_MS = 200;
 
@@ -42,6 +42,7 @@ export default function CodeBlockView({ editor, getPos, node, selected, updateAt
   const sheetCloseTimerRef = useRef<number | null>(null);
   const copyFeedbackTimerRef = useRef<number | null>(null);
   const sheetEntered = useMountedEnter(useMobileSheetPicker && isLanguageMenuOpen);
+  const desktopMenuPresence = useAnimatedPresence(!useMobileSheetPicker && isLanguageMenuOpen, 140);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const isLanguageMenuOpenRef = useRef(isLanguageMenuOpen);
@@ -687,13 +688,15 @@ export default function CodeBlockView({ editor, getPos, node, selected, updateAt
                 type="text"
                 value={languageDraft}
               />
-              {isLanguageMenuOpen ? (
+              {desktopMenuPresence.mounted ? (
                 <div
-                  className={
-                    languageMenuPlacement === 'up'
-                      ? 'code-block-node__language-menu is-up'
-                      : 'code-block-node__language-menu is-down'
-                  }
+                  aria-hidden={desktopMenuPresence.closing || undefined}
+                  className={clsx(
+                    'code-block-node__language-menu',
+                    languageMenuPlacement === 'up' ? 'is-up' : 'is-down',
+                    desktopMenuPresence.entering && 'is-entering',
+                    desktopMenuPresence.closing && 'is-closing',
+                  )}
                   ref={languageMenuRef}
                   role="listbox"
                 >

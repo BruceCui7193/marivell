@@ -216,6 +216,18 @@ async function main() {
       'mobile search-panel width is bounded to parent content width to prevent horizontal overflow',
       /:root\[data-mobile-layout='true'\] \.search-panel\s*\{[^}]*width:\s*min\(100%,\s*calc\(100vw - 24px\)\)/.test(mobileCss),
     );
+    assert(
+      'dialogs define smooth exit animations via .is-closing',
+      /\.app-dialog\.is-closing,\s*\.settings-dialog\.is-closing\s*\{[^}]*opacity:\s*0/.test(css),
+    );
+    assert(
+      'toolbar and image menus define exit animations via .is-closing',
+      /\.toolbar-menu\.is-closing,\s*\.toolbar-compact-panel\.is-closing,\s*\.image-action-menu\.is-closing\s*\{[^}]*opacity:\s*0/.test(css),
+    );
+    assert(
+      'touch press feedback highlights immediately with 0ms transition duration',
+      /\[data-touch-pressed='true'\]\s*\{[^}]*transition-duration:\s*0ms\s*!important/.test(mobileCss),
+    );
   }
 
   console.log(`\n${'='.repeat(48)}`);

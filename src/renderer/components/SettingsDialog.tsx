@@ -22,11 +22,12 @@ import {
   type LiquidGlassSettings,
 } from '../settings';
 import { setAppLanguage, translate, useAppLanguage, type AppLanguage } from '../i18n';
-import { useMountedEnter } from '../utils/use-mounted-enter';
+import { useAnimatedPresence } from '../utils/use-mounted-enter';
 
 type SettingsTab = 'general' | 'appearance' | 'about';
 
 interface SettingsDialogProps {
+  open?: boolean;
   onClose: () => void;
   theme: ThemeMode;
   themePalette: ThemePalette;
@@ -187,6 +188,7 @@ function CheckMark() {
 }
 
 export default function SettingsDialog({
+  open = true,
   onClose,
   theme,
   themePalette,
@@ -212,15 +214,52 @@ export default function SettingsDialog({
   onSetSourceWordWrap,
 }: SettingsDialogProps) {
   const appLanguage = useAppLanguage();
-  const entered = useMountedEnter(true);
+  const { mounted, entering, closing } = useAnimatedPresence(open, 190);
   const [tab, setTab] = useState<SettingsTab>('general');
+  const [tabAnimKey, setTabAnimKey] = useState(0);
+  const [tabPanelEntered, setTabPanelEntered] = useState(true);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [includePrerelease, setIncludePrerelease] = useState(
     () => localStorage.getItem('markdown-editor-check-prerelease') === '1',
   );
+
+  const selectTab = (nextTab: SettingsTab) => {
+    if (nextTab === tab) {
+      return;
+    }
+    setTab(nextTab);
+    setTabPanelEntered(false);
+    setTabAnimKey((prev) => prev + 1);
+  };
+
   useEffect(() => {
+    if (tabAnimKey === 0) {
+      return;
+    }
+    if (typeof window.requestAnimationFrame !== 'function') {
+      setTabPanelEntered(true);
+      return;
+    }
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      void document.documentElement?.offsetHeight;
+      raf2 = window.requestAnimationFrame(() => {
+        setTabPanelEntered(true);
+      });
+    });
+    return () => {
+      if (raf1) window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [tabAnimKey]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -230,11 +269,18 @@ export default function SettingsDialog({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose]);
+  }, [onClose, open]);
 
   useEffect(() => {
+    if (!open || appInfo) {
+      return;
+    }
     void window.markdownEditor.getAppInfo().then(setAppInfo).catch(() => {});
-  }, []);
+  }, [appInfo, open]);
+
+  if (!mounted) {
+    return null;
+  }
 
   const checkUpdates = async () => {
     localStorage.setItem('markdown-editor-check-prerelease', includePrerelease ? '1' : '0');
@@ -265,17 +311,32 @@ export default function SettingsDialog({
 
   return createPortal(
     <div
-      className={clsx('settings-dialog-overlay', !entered && 'is-entering')}
+      aria-hidden={closing || undefined}
+      className={clsx('settings-dialog-overlay', entering && 'is-entering', closing && 'is-closing')}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
+        if (!closing && event.target === event.currentTarget) {
           onClose();
         }
       }}
     >
-      <section aria-label={translate('settings')} aria-modal="true" className={clsx('settings-dialog', !entered && 'is-entering')} role="dialog">
+      <section
+        aria-label={translate('settings')}
+        aria-modal="true"
+        className={clsx('settings-dialog', entering && 'is-entering', closing && 'is-closing')}
+        role="dialog"
+      >
         <header className="settings-dialog__header">
           <h2 className="settings-dialog__title">{translate('settings')}</h2>
-          <button aria-label={translate('closeSettings')} className="settings-dialog__close" onClick={onClose} type="button">
+          <button
+            aria-label={translate('closeSettings')}
+            className="settings-dialog__close"
+            onClick={() => {
+              if (!closing) {
+                onClose();
+              }
+            }}
+            type="button"
+          >
             ×
           </button>
         </header>
@@ -284,21 +345,21 @@ export default function SettingsDialog({
           <nav className="settings-dialog__tabs">
             <button
               className={clsx('settings-dialog__tab', tab === 'general' && 'is-active')}
-              onClick={() => setTab('general')}
+              onClick={() => selectTab('general')}
               type="button"
             >
               {translate('general')}
             </button>
             <button
               className={clsx('settings-dialog__tab', tab === 'appearance' && 'is-active')}
-              onClick={() => setTab('appearance')}
+              onClick={() => selectTab('appearance')}
               type="button"
             >
               {translate('appearance')}
             </button>
             <button
               className={clsx('settings-dialog__tab', tab === 'about' && 'is-active')}
-              onClick={() => setTab('about')}
+              onClick={() => selectTab('about')}
               type="button"
             >
               {translate('about')}
@@ -306,6 +367,10 @@ export default function SettingsDialog({
           </nav>
 
           <div className="settings-dialog__content">
+            <div
+              className={clsx('settings-tab-panel', !tabPanelEntered && tabAnimKey > 0 && 'is-entering')}
+              key={tab}
+            >
             {tab === 'general' ? (
               <>
                 <section className="settings-section">
@@ -712,6 +777,7 @@ export default function SettingsDialog({
                 ) : null}
               </section>
             ) : null}
+            </div>
           </div>
         </div>
       </section>

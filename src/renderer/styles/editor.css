@@ -5359,6 +5359,11 @@
   backdrop-filter: none;
 }
 
+.app-dialog-overlay.is-closing,
+.settings-dialog-overlay.is-closing {
+  pointer-events: none;
+}
+
 .app-dialog,
 .settings-dialog {
   transform-origin: center center;
@@ -5375,21 +5380,32 @@
   transform: translateY(10px) scale(0.965);
 }
 
+.app-dialog.is-closing,
+.settings-dialog.is-closing {
+  opacity: 0;
+  transform: translateY(8px) scale(0.965);
+  pointer-events: none;
+  transition:
+    opacity 170ms cubic-bezier(0.4, 0, 1, 1),
+    transform 170ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.settings-tab-panel {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity var(--ui-motion-base) var(--ui-motion-ease),
+    transform var(--ui-motion-base) var(--ui-motion-ease);
+}
+
+.settings-tab-panel.is-entering {
+  opacity: 0;
+  transform: translateY(6px);
+  transition: none;
+}
+
 .settings-section {
   transform-origin: top center;
-  animation: uiSectionIn var(--ui-motion-base) var(--ui-motion-ease) backwards;
-}
-
-.settings-dialog__content > .settings-section:nth-child(2) {
-  animation-delay: 18ms;
-}
-
-.settings-dialog__content > .settings-section:nth-child(3) {
-  animation-delay: 36ms;
-}
-
-.settings-dialog__content > .settings-section:nth-child(4) {
-  animation-delay: 54ms;
 }
 
 /* Sidebar tabs and items */
@@ -5513,7 +5529,33 @@
 
 .toolbar-menu,
 .toolbar-compact-panel,
-.image-action-menu,
+.image-action-menu {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  animation: none;
+  transition:
+    opacity var(--ui-motion-base) var(--ui-motion-ease),
+    transform var(--ui-motion-base) var(--ui-motion-ease);
+}
+
+.toolbar-menu.is-entering,
+.toolbar-compact-panel.is-entering,
+.image-action-menu.is-entering {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.965);
+}
+
+.toolbar-menu.is-closing,
+.toolbar-compact-panel.is-closing,
+.image-action-menu.is-closing {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.965);
+  pointer-events: none;
+  transition:
+    opacity 140ms cubic-bezier(0.4, 0, 1, 1),
+    transform 140ms cubic-bezier(0.4, 0, 1, 1);
+}
+
 .math-completion {
   animation: uiPopoverIn var(--ui-motion-base) var(--ui-motion-ease);
 }
@@ -5545,17 +5587,39 @@
 
 .code-block-node__language-menu {
   transform-origin: top right;
-  animation: uiMenuDownIn var(--ui-motion-base) var(--ui-motion-ease);
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  animation: none;
+  transition:
+    opacity var(--ui-motion-base) var(--ui-motion-ease),
+    transform var(--ui-motion-base) var(--ui-motion-ease);
 }
 
 .code-block-node__language-menu.is-up {
   transform-origin: bottom right;
-  animation-name: uiMenuUpIn;
 }
 
 .code-block-node__language-menu.is-down {
   transform-origin: top right;
-  animation-name: uiMenuDownIn;
+}
+
+.code-block-node__language-menu.is-down.is-entering,
+.code-block-node__language-menu.is-down.is-closing {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.97);
+}
+
+.code-block-node__language-menu.is-up.is-entering,
+.code-block-node__language-menu.is-up.is-closing {
+  opacity: 0;
+  transform: translateY(6px) scale(0.97);
+}
+
+.code-block-node__language-menu.is-closing {
+  pointer-events: none;
+  transition:
+    opacity 135ms cubic-bezier(0.4, 0, 1, 1),
+    transform 135ms cubic-bezier(0.4, 0, 1, 1);
 }
 
 /* Toolbar controls */

@@ -8,6 +8,7 @@ import { GLASS_EFFECT_OPTIONS, THEME_PALETTE_OPTIONS, type GlassEffect, type The
 import { CODE_LANGUAGE_OPTIONS } from '../editor/code-languages';
 import Icon from './icons';
 import { translate, useAppLanguage } from '../i18n';
+import { useAnimatedPresence } from '../utils/use-mounted-enter';
 
 interface ToolbarProps {
   editor: Editor | null;
@@ -336,6 +337,16 @@ function Toolbar({
   const hasLinkFloatingPanel = linkMenuOpen && !editingControlsHidden;
   const hasFormulaFloatingPanel = formulaMenuOpen && !editingControlsHidden;
   const hasTableFloatingPanel = tableMenuOpen && !editingControlsHidden;
+  const lastMenuRef = useRef<{ menu: 'document' | 'edit' | 'view'; rect: { left: number; top: number } } | null>(null);
+  if (menuOpen && menuRect) {
+    lastMenuRef.current = { menu: menuOpen, rect: menuRect };
+  }
+  const toolbarMenuPresence = useAnimatedPresence(Boolean(menuOpen && menuRect), 150);
+  const lastCompactGroupRef = useRef<ToolbarGroupId | null>(null);
+  if (layoutMode === 'compact' && compactGroupOpen) {
+    lastCompactGroupRef.current = compactGroupOpen;
+  }
+  const compactPanelPresence = useAnimatedPresence(layoutMode === 'compact' && Boolean(compactGroupOpen), 150);
 
   const closeAllPanels = useCallback((keepCompactGroup = false) => {
     setThemePanelOpen(false);
@@ -882,9 +893,13 @@ function Toolbar({
   };
 
   const renderToolbarMenu = (menu: 'document' | 'edit' | 'view') => {
-    if (menuOpen !== menu) {
+    const activeSnapshot = menuOpen && menuRect ? { menu: menuOpen, rect: menuRect } : lastMenuRef.current;
+    if (!toolbarMenuPresence.mounted || !activeSnapshot || activeSnapshot.menu !== menu) {
       return null;
     }
+
+    const activeRect = activeSnapshot.rect;
+    const isClosing = toolbarMenuPresence.closing;
 
     const item = (
       key: string,
@@ -897,7 +912,11 @@ function Toolbar({
         key={key}
         className={clsx('toolbar-menu__item', disabled && 'is-disabled')}
         disabled={disabled}
-        onClick={() => runMenuAction(onSelect)}
+        onClick={() => {
+          if (!isClosing) {
+            runMenuAction(onSelect);
+          }
+        }}
         onMouseDown={(event) => event.preventDefault()}
         role="menuitem"
         type="button"
@@ -907,13 +926,18 @@ function Toolbar({
       </button>
     );
 
-    if (!menuRect) {
-      return null;
-    }
-
-    const menuOrigin = `${menuRect.top + 300 > window.innerHeight - 8 ? 'bottom' : 'top'} ${menuRect.left > window.innerWidth - 320 ? 'right' : 'left'}`;
+    const menuOrigin = `${activeRect.top + 300 > window.innerHeight - 8 ? 'bottom' : 'top'} ${activeRect.left > window.innerWidth - 320 ? 'right' : 'left'}`;
     return createPortal(
-      <div className="toolbar-menu" role="menu" style={{ left: menuRect.left, top: menuRect.top, transformOrigin: menuOrigin }}>
+      <div
+        aria-hidden={isClosing || undefined}
+        className={clsx(
+          'toolbar-menu',
+          toolbarMenuPresence.entering && 'is-entering',
+          isClosing && 'is-closing',
+        )}
+        role="menu"
+        style={{ left: activeRect.left, top: activeRect.top, transformOrigin: menuOrigin }}
+      >
         {menu === 'document' ? (
           <>
             {item('export-pdf', labels.exportPdf, onExportPdf, shortcutLabels.exportPdf)}
@@ -1617,9 +1641,18 @@ function Toolbar({
           )}
         </div>
 
-        {layoutMode === 'compact' && compactGroupOpen ? (
-          <div className="toolbar-compact-panel">
-            <div className="toolbar__group toolbar__group--compact">{renderGroupActions(compactGroupOpen)}</div>
+        {compactPanelPresence.mounted && (compactGroupOpen ?? lastCompactGroupRef.current) ? (
+          <div
+            aria-hidden={compactPanelPresence.closing || undefined}
+            className={clsx(
+              'toolbar-compact-panel',
+              compactPanelPresence.entering && 'is-entering',
+              compactPanelPresence.closing && 'is-closing',
+            )}
+          >
+            <div className="toolbar__group toolbar__group--compact">
+              {renderGroupActions((compactGroupOpen ?? lastCompactGroupRef.current)!)}
+            </div>
           </div>
         ) : null}
       </header>

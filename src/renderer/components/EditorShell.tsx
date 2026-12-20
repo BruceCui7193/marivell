@@ -6867,37 +6867,34 @@ export default function EditorShell({
 
       <ContextMenu menu={contextMenu} onClose={closeContextMenu} />
 
-      {gotoLineOpen ? (
-        <GoToLineDialog
-          defaultValue={gotoLineDefaultRef.current}
-          onCancel={() => setGotoLineOpen(false)}
-          onSubmit={submitGoToLine}
-        />
-      ) : null}
+      <GoToLineDialog
+        open={gotoLineOpen}
+        defaultValue={gotoLineDefaultRef.current}
+        onCancel={() => setGotoLineOpen(false)}
+        onSubmit={submitGoToLine}
+      />
 
-      {appDialog ? (
-        <AppDialog
-          buttons={appDialog.buttons}
-          cancelValue={appDialog.cancelValue}
-          detail={appDialog.detail}
-          message={appDialog.message}
-          onResolve={resolveAppDialog}
-          title={appDialog.title}
-        />
-      ) : null}
+      <AppDialog
+        open={Boolean(appDialog)}
+        buttons={appDialog?.buttons}
+        cancelValue={appDialog?.cancelValue}
+        detail={appDialog?.detail}
+        message={appDialog?.message}
+        onResolve={resolveAppDialog}
+        title={appDialog?.title}
+      />
 
-      {imageActionMenu ? (
-        <ImageActionMenu
-          currentPathAvailable={Boolean(document.path)}
-          onClose={closeImageActionMenu}
-          onCopyToCurrent={() => void copyImageToCurrent()}
-          onCopyToOther={() => void copyImageToOther()}
-          onKeepOriginal={() => void keepOriginalPath()}
-          originalPathAvailable={Boolean(imageActionMenu.sourcePath)}
-          x={imageActionMenuPos.x}
-          y={imageActionMenuPos.y}
-        />
-      ) : null}
+      <ImageActionMenu
+        open={Boolean(imageActionMenu)}
+        currentPathAvailable={Boolean(document.path)}
+        onClose={closeImageActionMenu}
+        onCopyToCurrent={() => void copyImageToCurrent()}
+        onCopyToOther={() => void copyImageToOther()}
+        onKeepOriginal={() => void keepOriginalPath()}
+        originalPathAvailable={Boolean(imageActionMenu?.sourcePath)}
+        x={imageActionMenuPos.x}
+        y={imageActionMenuPos.y}
+      />
 
       <input
         accept="image/*"

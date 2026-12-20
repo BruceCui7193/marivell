@@ -5,6 +5,7 @@ import './styles/editor.css';
 import './styles/mobile.css';
 import { installPlatformBridge } from './platform';
 import { isGlassEffect, isThemePalette } from './theme';
+import { installTouchFeedback } from './utils/touch-feedback';
 import App from './App';
 
 function bootstrapInitialAppearance(): void {
@@ -34,6 +35,7 @@ function bootstrapInitialAppearance(): void {
 
 bootstrapInitialAppearance();
 installPlatformBridge();
+installTouchFeedback();
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <App />,

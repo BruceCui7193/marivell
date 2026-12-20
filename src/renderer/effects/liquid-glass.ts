@@ -66,6 +66,7 @@ const LIQUID_GLASS_WIDE_CHROME_SELECTOR = [
 ].join(',');
 
 const LIQUID_GLASS_ANIMATED_SURFACE_SELECTOR = [
+  '.sidebar',
   '.toolbar-menu',
   '.toolbar-submenu',
   '.toolbar-compact-panel',
@@ -110,7 +111,9 @@ interface SurfaceRecord {
   observedHost: HTMLElement | null;
   filterId: string;
   filterMarkup: string;
+  renderedMarkup: string;
   settleTimer: number | null;
+  motionWaitTimer: number | null;
   settled: boolean;
 }
 
@@ -123,15 +126,17 @@ const state = {
   enabled: false,
   svg: null as SVGSVGElement | null,
   defs: null as SVGDefsElement | null,
+  filterNodes: new Map<string, SVGFilterElement>(),
   entries: new Map<HTMLElement, SurfaceRecord>(),
   hostSurfaces: new Map<HTMLElement, Set<HTMLElement>>(),
   mutationObserver: null as MutationObserver | null,
   resizeObserver: null as ResizeObserver | null,
   pending: new Set<HTMLElement>(),
   rafId: 0,
+  warmUpTimer: null as number | null,
   nextFilterId: 0,
+  profileCache: new Map<string, { profile: Float64Array; maxDisp: number }>(),
   mapCache: new Map<string, MapAssets>(),
-  lastDefsMarkup: '',
 };
 
 function surfaceHeight(t: number): number {
@@ -378,7 +383,7 @@ function removeSvg(): void {
   state.svg?.remove();
   state.svg = null;
   state.defs = null;
-  state.lastDefsMarkup = '';
+  state.filterNodes.clear();
 }
 
 function buildFilterMarkup(
@@ -433,6 +438,33 @@ function buildFilterMarkup(
   ].join('');
 }
 
+function getCachedRefractionProfile(
+  glassThickness: number,
+  bezelWidth: number,
+  ior: number,
+): { profile: Float64Array; maxDisp: number } {
+  const key = `${glassThickness}-${bezelWidth.toFixed(1)}-${ior.toFixed(3)}`;
+  const cached = state.profileCache.get(key);
+  if (cached) {
+    return cached;
+  }
+  const profile = calculateRefractionProfile(glassThickness, bezelWidth, ior, 128);
+  let maxDisp = 0;
+  for (const value of profile) {
+    maxDisp = Math.max(maxDisp, Math.abs(value));
+  }
+  maxDisp = Math.max(maxDisp, 1);
+  if (state.profileCache.size >= 32) {
+    const oldest = state.profileCache.keys().next().value as string | undefined;
+    if (oldest) {
+      state.profileCache.delete(oldest);
+    }
+  }
+  const entry = { profile, maxDisp };
+  state.profileCache.set(key, entry);
+  return entry;
+}
+
 function getMapAssets(
   width: number,
   height: number,
@@ -442,7 +474,9 @@ function getMapAssets(
 ): MapAssets | null {
   const config = LIQUID_GLASS_CONFIG;
   const isCompactDevice = isTouchInteraction();
-  const compactMaxMapSize = isCompactDevice ? Math.min(config.maxMapSize, 256) : config.maxMapSize;
+  // Displacement maps are smooth low-frequency gradients interpolated by SVG feImage;
+  // 192px on touch devices cuts pixel generation + PNG encode work by ~44% with identical optics.
+  const compactMaxMapSize = isCompactDevice ? Math.min(config.maxMapSize, 192) : config.maxMapSize;
   const effectiveMaxMapSize = isWideChrome ? Math.min(compactMaxMapSize, 384) : compactMaxMapSize;
   const scaleFactor = Math.min(1, effectiveMaxMapSize / Math.max(width, height));
   const mapWidth = Math.max(8, Math.round(width * scaleFactor));
@@ -456,12 +490,7 @@ function getMapAssets(
   }
 
   const clampedIor = Math.max(1.05, Math.min(config.refractiveIndex, 2.2));
-  const profile = calculateRefractionProfile(config.glassThickness, bezelWidth, clampedIor, 128);
-  let maxDisp = 0;
-  for (const value of profile) {
-    maxDisp = Math.max(maxDisp, Math.abs(value));
-  }
-  maxDisp = Math.max(maxDisp, 1);
+  const { profile, maxDisp } = getCachedRefractionProfile(config.glassThickness, bezelWidth, clampedIor);
   const displacement = generateDisplacementMap(mapWidth, mapHeight, mapRadius, mapBezel, profile, maxDisp);
   if (!displacement) {
     return null;
@@ -481,18 +510,53 @@ function getMapAssets(
   return assets;
 }
 
+function parseFilterElement(markup: string): SVGFilterElement | null {
+  const parserSvg = document.createElementNS(SVG_NS, 'svg');
+  parserSvg.innerHTML = markup;
+  const filter = parserSvg.firstElementChild;
+  return filter instanceof SVGFilterElement ? filter : null;
+}
+
 function renderDefs(): void {
   if (!state.defs) {
     return;
   }
-  const nextMarkup = Array.from(state.entries.values())
-    .map((entry) => entry.filterMarkup)
-    .join('');
-  if (nextMarkup === state.lastDefsMarkup) {
-    return;
+  const activeIds = new Set<string>();
+  for (const record of state.entries.values()) {
+    const { filterId, filterMarkup } = record;
+    if (!filterMarkup) {
+      const existing = state.filterNodes.get(filterId);
+      if (existing) {
+        existing.remove();
+        state.filterNodes.delete(filterId);
+      }
+      record.renderedMarkup = '';
+      continue;
+    }
+    activeIds.add(filterId);
+    if (record.renderedMarkup === filterMarkup && state.filterNodes.has(filterId)) {
+      continue;
+    }
+    const nextNode = parseFilterElement(filterMarkup);
+    if (!nextNode) {
+      continue;
+    }
+    const existing = state.filterNodes.get(filterId);
+    if (existing && existing.parentNode === state.defs) {
+      state.defs.replaceChild(nextNode, existing);
+    } else {
+      state.defs.appendChild(nextNode);
+    }
+    state.filterNodes.set(filterId, nextNode);
+    record.renderedMarkup = filterMarkup;
   }
-  state.lastDefsMarkup = nextMarkup;
-  state.defs.innerHTML = nextMarkup;
+
+  for (const [filterId, node] of state.filterNodes.entries()) {
+    if (!activeIds.has(filterId)) {
+      node.remove();
+      state.filterNodes.delete(filterId);
+    }
+  }
 }
 
 function getLayoutPosition(element: HTMLElement): { left: number; top: number } {
@@ -576,6 +640,9 @@ function setObservedHost(record: SurfaceRecord, host: HTMLElement | null): void 
 }
 
 function syncSurfaceAnimation(element: HTMLElement, layer: HTMLElement): void {
+  if (typeof element.getAnimations !== 'function') {
+    return;
+  }
   const animations = element.getAnimations({ subtree: false });
   for (const animation of animations) {
     if (animation.playState === 'idle' || animation.playState === 'finished') {
@@ -602,6 +669,48 @@ function syncSurfaceAnimation(element: HTMLElement, layer: HTMLElement): void {
   }
 }
 
+function getRunningMotionAnimations(element: HTMLElement): Animation[] {
+  if (typeof element.getAnimations !== 'function') {
+    return [];
+  }
+  return element.getAnimations({ subtree: false }).filter((animation) => {
+    if (animation.playState !== 'running' && !animation.pending) {
+      return false;
+    }
+    const transitionProp = (animation as CSSTransition).transitionProperty;
+    if (transitionProp) {
+      return transitionProp === 'transform' || transitionProp === 'opacity';
+    }
+    return true;
+  });
+}
+
+function clearMotionWaitTimer(record: SurfaceRecord): void {
+  if (record.motionWaitTimer !== null) {
+    window.clearTimeout(record.motionWaitTimer);
+    record.motionWaitTimer = null;
+  }
+}
+
+function deferSurfaceUntilMotionSettled(record: SurfaceRecord, animations: Animation[]): void {
+  if (record.motionWaitTimer !== null) {
+    return;
+  }
+  let finished = false;
+  const resume = () => {
+    if (finished) {
+      return;
+    }
+    finished = true;
+    clearMotionWaitTimer(record);
+    if (state.enabled && state.entries.has(record.element) && isSurfaceVisible(record.element)) {
+      schedule(record.element);
+    }
+  };
+  record.motionWaitTimer = window.setTimeout(resume, 280);
+  void Promise.allSettled(animations.map((animation) => animation.finished)).then(resume);
+}
+
 function updateSurface(element: HTMLElement): void {
   const record = state.entries.get(element);
   if (!record) {
@@ -610,11 +719,24 @@ function updateSurface(element: HTMLElement): void {
   if (!isSurfaceVisible(element)) {
     record.settled = false;
     record.filterMarkup = '';
+    clearMotionWaitTimer(record);
     setObservedHost(record, null);
     record.layer?.remove();
     record.layer = null;
     return;
   }
+
+  // Never block entrance/slide animations with synchronous displacement-map PNG
+  // generation or first-time SVG filter shader compilation on the opening frame.
+  // Once the entrance motion settles, mount and smoothly fade in the refraction layer.
+  if ((!record.layer || !record.layer.isConnected) && isAnimatedSurface(element)) {
+    const runningMotion = getRunningMotionAnimations(element);
+    if (runningMotion.length > 0) {
+      deferSurfaceUntilMotionSettled(record, runningMotion);
+      return;
+    }
+  }
+  clearMotionWaitTimer(record);
 
   const rect = element.getBoundingClientRect();
   const surfaceStyle = getComputedStyle(element);
@@ -647,12 +769,14 @@ function updateSurface(element: HTMLElement): void {
     element.matches('.sidebar'),
   );
   let layer = record.layer;
+  let newlyCreated = false;
   if (!layer || !layer.isConnected) {
     layer = document.createElement('div');
     layer.className = 'liquid-glass-layer';
     layer.style.pointerEvents = 'none';
     layer.style.transformOrigin = surfaceStyle.transformOrigin;
     record.layer = layer;
+    newlyCreated = true;
     syncSurfaceAnimation(element, layer);
   }
   if (layer.parentElement !== placement.host) {
@@ -706,9 +830,20 @@ function updateSurface(element: HTMLElement): void {
   layer.style.backgroundImage = 'none';
   layer.style.backgroundColor = 'transparent';
   layer.style.mixBlendMode = 'normal';
-  layer.style.opacity = '1';
   layer.style.backdropFilter = filter;
   layer.style.setProperty('-webkit-backdrop-filter', filter);
+  if (newlyCreated && isAnimatedSurface(element)) {
+    layer.style.transition = 'opacity 110ms ease';
+    layer.style.opacity = '0';
+    const targetLayer = layer;
+    window.requestAnimationFrame(() => {
+      if (targetLayer.isConnected) {
+        targetLayer.style.opacity = '1';
+      }
+    });
+  } else {
+    layer.style.opacity = '1';
+  }
 }
 
 function clearSettleTimer(record: SurfaceRecord): void {
@@ -746,6 +881,7 @@ function registerSurface(element: HTMLElement): void {
       if (!isSurfaceVisible(element)) {
         existing.settled = false;
         existing.filterMarkup = '';
+        clearMotionWaitTimer(existing);
         setObservedHost(existing, null);
         existing.layer?.remove();
         existing.layer = null;
@@ -771,7 +907,9 @@ function registerSurface(element: HTMLElement): void {
     observedHost: null,
     filterId: `liquid-glass-${state.nextFilterId += 1}`,
     filterMarkup: '',
+    renderedMarkup: '',
     settleTimer: null,
+    motionWaitTimer: null,
     settled: false,
   };
   state.entries.set(element, record);
@@ -791,11 +929,17 @@ function unregisterSurface(element: HTMLElement): void {
     return;
   }
   clearSettleTimer(record);
+  clearMotionWaitTimer(record);
   setObservedHost(record, null);
   record.layer?.remove();
   delete element.dataset.liquidGlass;
   state.entries.delete(element);
   state.pending.delete(element);
+  const existingFilter = state.filterNodes.get(record.filterId);
+  if (existingFilter) {
+    existingFilter.remove();
+    state.filterNodes.delete(record.filterId);
+  }
   if (!state.hostSurfaces.has(element)) {
     state.resizeObserver?.unobserve(element);
   }
@@ -936,8 +1080,53 @@ function syncLiquidGlassVariables(enabled: boolean): void {
   );
 }
 
+function clearWarmUpTimer(): void {
+  if (state.warmUpTimer !== null) {
+    window.clearTimeout(state.warmUpTimer);
+    state.warmUpTimer = null;
+  }
+}
+
+function scheduleWarmUp(): void {
+  clearWarmUpTimer();
+  if (!state.enabled || typeof window === 'undefined') {
+    return;
+  }
+  state.warmUpTimer = window.setTimeout(() => {
+    state.warmUpTimer = null;
+    if (!state.enabled) {
+      return;
+    }
+    const runWarmUp = () => {
+      if (!state.enabled) {
+        return;
+      }
+      const config = LIQUID_GLASS_CONFIG;
+      const clampedIor = Math.max(1.05, Math.min(config.refractiveIndex, 2.2));
+      getCachedRefractionProfile(config.glassThickness, config.bezelWidth, clampedIor);
+      // Pre-warm common dialog/panel displacement map during post-boot idle time so
+      // opening Settings or sheets for the first time never stalls the main thread.
+      const vw = Math.max(320, Math.round(window.innerWidth));
+      const vh = Math.max(480, Math.round(window.innerHeight));
+      const dialogW = isTouchInteraction() ? Math.max(240, vw - 24) : Math.min(760, vw - 32);
+      const dialogH = isTouchInteraction()
+        ? Math.min(Math.round(vh * 0.84), vh - 24)
+        : Math.min(620, vh - 48);
+      const bezel = Math.min(config.bezelWidth, Math.min(dialogW, dialogH) * 0.45);
+      getMapAssets(dialogW, dialogH, 18, bezel, false);
+    };
+    const idle = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    if (typeof idle === 'function') {
+      idle(runWarmUp, { timeout: 1200 });
+    } else {
+      runWarmUp();
+    }
+  }, 500);
+}
+
 export function applyLiquidGlassConfig(partial: Partial<LiquidGlassConfig>): void {
   Object.assign(LIQUID_GLASS_CONFIG, partial);
+  state.profileCache.clear();
   state.mapCache.clear();
   syncLiquidGlassVariables(state.enabled);
   if (state.enabled) {
@@ -954,6 +1143,7 @@ export function setLiquidGlassEnabled(enabled: boolean): void {
 
   state.enabled = enabled;
   if (!enabled) {
+    clearWarmUpTimer();
     stopObservers();
     if (state.rafId !== 0) {
       window.cancelAnimationFrame(state.rafId);
@@ -964,6 +1154,7 @@ export function setLiquidGlassEnabled(enabled: boolean): void {
     }
     state.hostSurfaces.clear();
     state.pending.clear();
+    state.profileCache.clear();
     state.mapCache.clear();
     syncLiquidGlassVariables(false);
     removeSvg();
@@ -974,4 +1165,5 @@ export function setLiquidGlassEnabled(enabled: boolean): void {
   ensureSvg();
   reconcileSurfaces();
   startObservers();
+  scheduleWarmUp();
 }

@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import { translate, useAppLanguage } from '../i18n';
-import { useMountedEnter } from '../utils/use-mounted-enter';
+import { useAnimatedPresence } from '../utils/use-mounted-enter';
 
 interface ImageActionMenuProps {
+  open?: boolean;
   x: number;
   y: number;
   currentPathAvailable: boolean;
@@ -16,6 +17,7 @@ interface ImageActionMenuProps {
 }
 
 export default function ImageActionMenu({
+  open = true,
   x,
   y,
   currentPathAvailable,
@@ -29,10 +31,10 @@ export default function ImageActionMenu({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState({ x, y });
   const [origin, setOrigin] = useState('top left');
-  const entered = useMountedEnter(true);
+  const { mounted, entering, closing } = useAnimatedPresence(open, 150);
 
   useLayoutEffect(() => {
-    if (!rootRef.current) {
+    if (!open || !rootRef.current) {
       return;
     }
 
@@ -49,9 +51,13 @@ export default function ImageActionMenu({
         nextX + rect.width > viewportWidth - pad ? 'right' : 'left'
       }`,
     );
-  }, [x, y]);
+  }, [open, x, y]);
 
   useEffect(() => {
+    if (!open) {
+      return;
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -83,19 +89,28 @@ export default function ImageActionMenu({
       window.removeEventListener('mousedown', onPointerDown, true);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [onClose]);
+  }, [onClose, open]);
+
+  if (!mounted) {
+    return null;
+  }
 
   return createPortal(
     <div
+      aria-hidden={closing || undefined}
       ref={rootRef}
-      className={clsx('image-action-menu', !entered && 'is-entering')}
+      className={clsx('image-action-menu', entering && 'is-entering', closing && 'is-closing')}
       role="menu"
       style={{ left: pos.x, top: pos.y, transformOrigin: origin }}
     >
       <div className="image-action-menu__title">{translate('imageActions')}</div>
       <button
         className={`image-action-menu__item${currentPathAvailable ? '' : ' is-pending-save'}`}
-        onClick={onCopyToCurrent}
+        onClick={() => {
+          if (!closing) {
+            onCopyToCurrent();
+          }
+        }}
         onMouseDown={(event) => event.preventDefault()}
         role="menuitem"
         type="button"
@@ -108,7 +123,11 @@ export default function ImageActionMenu({
       <button
         className="image-action-menu__item"
         disabled={!originalPathAvailable}
-        onClick={onKeepOriginal}
+        onClick={() => {
+          if (!closing) {
+            onKeepOriginal();
+          }
+        }}
         onMouseDown={(event) => event.preventDefault()}
         role="menuitem"
         type="button"
@@ -120,7 +139,11 @@ export default function ImageActionMenu({
       </button>
       <button
         className="image-action-menu__item"
-        onClick={onCopyToOther}
+        onClick={() => {
+          if (!closing) {
+            onCopyToOther();
+          }
+        }}
         onMouseDown={(event) => event.preventDefault()}
         role="menuitem"
         type="button"

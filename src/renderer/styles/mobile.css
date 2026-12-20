@@ -1627,6 +1627,24 @@
   max-width: calc(100vw - 24px);
   max-height: calc(var(--visual-viewport-height, 100dvh) - 24px);
   border-radius: 16px;
+  transform-origin: bottom center;
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-mobile-layout='true'] :is(.app-dialog.is-entering, .settings-dialog.is-entering) {
+  opacity: 0;
+  transform: translateY(28px) scale(0.985);
+}
+
+:root[data-mobile-layout='true'] :is(.app-dialog.is-closing, .settings-dialog.is-closing) {
+  opacity: 0;
+  transform: translateY(24px) scale(0.985);
+  pointer-events: none;
+  transition:
+    opacity 170ms cubic-bezier(0.4, 0, 1, 1),
+    transform 180ms cubic-bezier(0.4, 0, 1, 1);
 }
 
 :root[data-mobile-layout='true'] .app-dialog {
@@ -1637,12 +1655,117 @@
   gap: 8px;
 }
 
+:root[data-touch-interaction='true'] :is(
+  button,
+  [role='button'],
+  [role='menuitem'],
+  [role='radio'],
+  [role='option'],
+  .file-item,
+  .outline-item,
+  .settings-checkbox,
+  .settings-toggle
+) {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
 :root[data-mobile-layout='true'] :is(
   .app-dialog__button,
   .settings-dialog__close,
   .settings-dialog__tab
 ) {
   min-height: 44px;
+}
+
+/* Instant 0ms touch press feedback across ALL interactive controls
+   (bypasses Android WebView's ~100-180ms :active scroll-disambiguation delay) */
+:root[data-touch-interaction='true'] [data-touch-pressed='true'] {
+  transition-duration: 0ms !important;
+  transform: scale(0.95);
+}
+
+:root[data-touch-interaction='true'] [data-touch-pressed='true']:not(.is-primary):not(.is-danger):not(.mobile-language-sheet__apply) {
+  background-color: color-mix(in srgb, var(--ui-accent) 18%, var(--ui-bg-strong));
+  border-color: color-mix(in srgb, var(--ui-accent) 42%, var(--ui-border));
+}
+
+:root[data-touch-interaction='true'] :is(
+  .mobile-header__button,
+  .mobile-header__reading-pill,
+  .mobile-toolbar-button,
+  .mobile-toolbar-pill,
+  .mobile-format-bar__nav,
+  .mobile-format-bar__keyboard,
+  .mobile-zoom-row__button,
+  .mobile-zoom-row__value,
+  .mobile-sheet-close,
+  .mobile-latex-chip,
+  .code-block-node__copy,
+  .code-block-node__language-trigger,
+  .settings-dialog__close,
+  .sidebar__action,
+  .sidebar__section-action,
+  .file-item__remove,
+  .search-panel__button,
+  .search-panel__toggle,
+  .status-bar__pill
+)[data-touch-pressed='true'] {
+  transition-duration: 0ms !important;
+  transform: scale(0.92);
+  background-color: color-mix(in srgb, var(--ui-accent) 20%, var(--ui-bg-strong));
+  border-color: color-mix(in srgb, var(--ui-accent) 44%, var(--ui-border));
+  color: var(--ui-accent);
+}
+
+:root[data-touch-interaction='true'] :is(
+  .mobile-sheet-row,
+  .mobile-theme-mode,
+  .mobile-palette-chip,
+  .mobile-sheet-button,
+  .mobile-language-sheet__option,
+  .sidebar__tab,
+  .file-item,
+  .outline-item,
+  .settings-dialog__tab,
+  .settings-segmented__item,
+  .settings-language-card,
+  .settings-palette-card,
+  .settings-button,
+  .settings-option,
+  .settings-checkbox,
+  .settings-toggle,
+  .app-dialog__button,
+  .context-menu__item,
+  .image-action-menu__item,
+  .math-completion__item
+)[data-touch-pressed='true']:not(.is-primary):not(.is-danger) {
+  transition-duration: 0ms !important;
+  transform: scale(0.97);
+}
+
+:root[data-touch-interaction='true'] :is(.settings-checkbox, .settings-toggle)[data-touch-pressed='true'] {
+  border-radius: 10px;
+}
+
+:root[data-touch-interaction='true'] :is(
+  .app-dialog__button.is-primary,
+  .settings-button.is-primary,
+  .mobile-sheet-button.is-primary,
+  .mobile-language-sheet__apply
+)[data-touch-pressed='true'] {
+  transition-duration: 0ms !important;
+  transform: scale(0.96);
+  filter: brightness(1.1);
+}
+
+:root[data-touch-interaction='true'] :is(
+  .app-dialog__button.is-danger,
+  .mobile-sheet-row.is-danger
+)[data-touch-pressed='true'] {
+  transition-duration: 0ms !important;
+  transform: scale(0.96);
+  filter: brightness(1.08);
 }
 
 :root[data-mobile-layout='true'] .settings-dialog {

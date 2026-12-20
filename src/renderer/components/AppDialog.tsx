@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import clsx from 'clsx';
 import { createPortal } from 'react-dom';
-import { useMountedEnter } from '../utils/use-mounted-enter';
+import { useAnimatedPresence } from '../utils/use-mounted-enter';
 
 export type AppDialogButtonVariant = 'primary' | 'danger' | 'ghost';
 
@@ -20,11 +20,26 @@ export interface AppDialogOptions {
   onResolve: (value: string) => void;
 }
 
-interface AppDialogProps extends AppDialogOptions {
+interface AppDialogProps {
+  open?: boolean;
+  title?: string;
+  message?: string;
+  detail?: string;
+  buttons?: AppDialogButton[];
+  cancelValue?: string;
   onResolve: (value: string) => void;
 }
 
+interface DialogSnapshot {
+  title: string;
+  message: string;
+  detail?: string;
+  buttons: AppDialogButton[];
+  cancelValue?: string;
+}
+
 export default function AppDialog({
+  open = true,
   title,
   message,
   detail,
@@ -33,9 +48,19 @@ export default function AppDialog({
   onResolve,
 }: AppDialogProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const entered = useMountedEnter(true);
+  const snapshotRef = useRef<DialogSnapshot | null>(null);
+
+  if (open && title !== undefined && message !== undefined && buttons) {
+    snapshotRef.current = { title, message, detail, buttons, cancelValue };
+  }
+
+  const { mounted, entering, closing } = useAnimatedPresence(open, 180);
 
   useEffect(() => {
+    if (!open) {
+      return;
+    }
+
     const preferred = dialogRef.current?.querySelector<HTMLButtonElement>(
       '.app-dialog__button.is-primary, .app-dialog__button.is-danger, .app-dialog__button',
     );
@@ -51,21 +76,30 @@ export default function AppDialog({
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [cancelValue, onResolve]);
+  }, [cancelValue, onResolve, open]);
+
+  const current = snapshotRef.current;
+  if (!mounted || !current) {
+    return null;
+  }
 
   return createPortal(
-    <div className={clsx('app-dialog-overlay', !entered && 'is-entering')} ref={dialogRef}>
+    <div
+      aria-hidden={closing || undefined}
+      className={clsx('app-dialog-overlay', entering && 'is-entering', closing && 'is-closing')}
+      ref={dialogRef}
+    >
       <section
-        aria-label={title}
+        aria-label={current.title}
         aria-modal="true"
-        className={clsx('app-dialog', !entered && 'is-entering')}
+        className={clsx('app-dialog', entering && 'is-entering', closing && 'is-closing')}
         role="alertdialog"
       >
-        <h2 className="app-dialog__title">{title}</h2>
-        <p className="app-dialog__message">{message}</p>
-        {detail ? <p className="app-dialog__detail">{detail}</p> : null}
+        <h2 className="app-dialog__title">{current.title}</h2>
+        <p className="app-dialog__message">{current.message}</p>
+        {current.detail ? <p className="app-dialog__detail">{current.detail}</p> : null}
         <div className="app-dialog__actions">
-          {buttons.map((button) => (
+          {current.buttons.map((button) => (
             <button
               className={clsx(
                 'app-dialog__button',
@@ -74,7 +108,11 @@ export default function AppDialog({
                 (!button.variant || button.variant === 'ghost') && 'is-ghost',
               )}
               key={button.value}
-              onClick={() => onResolve(button.value)}
+              onClick={() => {
+                if (!closing) {
+                  onResolve(button.value);
+                }
+              }}
               type="button"
             >
               {button.label}
