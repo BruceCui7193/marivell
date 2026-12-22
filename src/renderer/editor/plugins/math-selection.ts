@@ -8,6 +8,7 @@ export const MathFocusDecoration = Extension.create({
   name: 'mathFocusDecoration',
 
   addProseMirrorPlugins() {
+    const editor = this.editor;
     return [
       new Plugin<number | null>({
         key: mathFocusKey,
@@ -51,6 +52,9 @@ export const MathFocusDecoration = Extension.create({
 
         props: {
           decorations(state) {
+            if (editor && !editor.isEditable) {
+              return DecorationSet.empty;
+            }
             const pos = mathFocusKey.getState(state);
             if (pos == null) return DecorationSet.empty;
 

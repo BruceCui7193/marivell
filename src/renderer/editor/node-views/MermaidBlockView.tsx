@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NodeViewWrapper } from '@tiptap/react';
 import type { NodeViewProps } from '@tiptap/react';
 import { deleteBlockNodeAndFocus } from '../block-node-cursor';
@@ -13,6 +13,8 @@ import {
 import { registerVirtualNodeView } from '../virtualization/activation-controller';
 import { getCachedNodeHeight, setCachedNodeHeight } from '../virtualization/height-cache';
 import { getNodeHeightKey } from '../virtualization/height-measurer';
+import MediaLightbox, { extractSvgIntrinsicSize } from '../../components/MediaLightbox';
+import { useAppLanguage } from '../../i18n';
 
 let renderIndex = 0;
 let mermaidLoader: Promise<typeof import('mermaid')> | null = null;
@@ -63,14 +65,44 @@ async function renderMermaid(source: string, theme: 'dark' | 'base'): Promise<st
   }
 }
 
+/**
+ * Computes the readable inline width for a Mermaid SVG so ultra-wide diagrams
+ * stay legible (with smooth horizontal scrolling inside `.mermaid-node__preview`)
+ * instead of collapsing into unreadable ant-sized text.
+ */
+export function computeReadableMermaidWidth(
+  intrinsicWidth: number,
+  containerWidth: number,
+  isNarrowViewport: boolean,
+): { widthPx: number; scrollable: boolean } {
+  if (!Number.isFinite(intrinsicWidth) || intrinsicWidth <= 0 || containerWidth <= 0) {
+    return { widthPx: 0, scrollable: false };
+  }
+  if (intrinsicWidth <= containerWidth) {
+    return { widthPx: Math.round(intrinsicWidth), scrollable: false };
+  }
+  const minScale = isNarrowViewport ? 0.62 : 0.72;
+  const readableWidth = Math.round(intrinsicWidth * minScale);
+  if (readableWidth <= containerWidth) {
+    return { widthPx: Math.round(containerWidth), scrollable: false };
+  }
+  return { widthPx: readableWidth, scrollable: true };
+}
+
 function MermaidBlockView({ editor, getPos, node, selected, updateAttributes }: NodeViewProps) {
-  const [editing, setEditing] = useState(!node.attrs.code);
+  const appLanguage = useAppLanguage();
+  const [isEditable, setIsEditable] = useState(() => editor.isEditable);
+  const [editing, setEditing] = useState(() => !node.attrs.code && editor.isEditable);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [isScrollableDiagram, setIsScrollableDiagram] = useState(false);
   const [isActive, setIsActive] = useState(() => typeof IntersectionObserver === 'undefined');
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const editingRef = useRef(editing);
   editingRef.current = editing;
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const movedDuringPointerRef = useRef(false);
   const nodeViewId = useMemo(() => nextMermaidBlockNodeViewId(), []);
   const contentHashRef = useRef(String(node.attrs.code ?? ''));
   contentHashRef.current = String(node.attrs.code ?? '');
@@ -94,6 +126,29 @@ function MermaidBlockView({ editor, getPos, node, selected, updateAttributes }: 
   const placeholderStyle = {
     minHeight: `${preferredCachedHeight ?? MERMAID_DEFAULT_PLACEHOLDER_HEIGHT}px`,
   };
+
+  // Track editor read-only / editable changes and immediately exit editing in reading mode
+  useEffect(() => {
+    const syncEditable = () => {
+      const editableNow = editor.isEditable;
+      setIsEditable(editableNow);
+      if (!editableNow && editingRef.current) {
+        setDraft(String(node.attrs.code ?? ''));
+        setEditing(false);
+      }
+    };
+    syncEditable();
+    editor.on('transaction', syncEditable);
+    editor.on('update', syncEditable);
+    return () => {
+      editor.off('transaction', syncEditable);
+      editor.off('update', syncEditable);
+    };
+  }, [editor, node.attrs.code]);
+
+  useEffect(() => {
+    setDraft(String(node.attrs.code ?? ''));
+  }, [node.attrs.code]);
 
   useEffect(() => {
     const updateTheme = () => setTheme(isDarkTheme() ? 'dark' : 'base');
@@ -149,7 +204,7 @@ function MermaidBlockView({ editor, getPos, node, selected, updateAttributes }: 
         },
       },
     );
-  }, [nodeViewId]);
+  }, [editor.view, nodeViewId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -193,15 +248,40 @@ function MermaidBlockView({ editor, getPos, node, selected, updateAttributes }: 
     };
   }, [isActive, source, theme]);
 
-  useEffect(() => {
-    if (!svg) {
-      return;
-    }
-
+  const applyReadableSvgSize = useCallback(() => {
     const preview = previewRef.current;
-    if (!preview) {
+    if (!preview || !svg) {
+      setIsScrollableDiagram(false);
       return;
     }
+    const svgEl = preview.querySelector('svg');
+    if (!svgEl) {
+      setIsScrollableDiagram(false);
+      return;
+    }
+    const intrinsic = extractSvgIntrinsicSize(svg);
+    const style = getComputedStyle(preview);
+    const padX =
+      (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+    const containerWidth = Math.max(0, preview.clientWidth - padX);
+    if (!intrinsic || containerWidth <= 0) {
+      setIsScrollableDiagram(false);
+      return;
+    }
+    const isNarrow = window.innerWidth <= 640 || document.documentElement.dataset.mobileLayout === 'true';
+    const { widthPx, scrollable } = computeReadableMermaidWidth(
+      intrinsic.width,
+      containerWidth,
+      isNarrow,
+    );
+    if (widthPx > 0) {
+      svgEl.style.width = `${widthPx}px`;
+      svgEl.style.maxWidth = 'none';
+      svgEl.style.height = 'auto';
+      svgEl.style.display = 'block';
+      svgEl.style.margin = scrollable ? '0' : '0 auto';
+    }
+    setIsScrollableDiagram(scrollable);
 
     const height = preview.getBoundingClientRect().height;
     if (height > 0) {
@@ -210,12 +290,68 @@ function MermaidBlockView({ editor, getPos, node, selected, updateAttributes }: 
     }
   }, [source, svg, theme]);
 
+  useLayoutEffect(() => {
+    applyReadableSvgSize();
+  }, [applyReadableSvgSize]);
+
+  useEffect(() => {
+    const preview = previewRef.current;
+    if (!preview || !svg || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const ro = new ResizeObserver(() => {
+      applyReadableSvgSize();
+    });
+    ro.observe(preview);
+    return () => ro.disconnect();
+  }, [applyReadableSvgSize, svg]);
+
+  const zoomLabel = appLanguage === 'en' ? 'Zoom diagram' : '放大查看';
+  const lightboxContent = useMemo(
+    () => (svg ? { kind: 'svg' as const, svgMarkup: svg, title: 'Mermaid' } : null),
+    [svg],
+  );
+
   return (
     <NodeViewWrapper
       ref={wrapperRef}
-      className={`mermaid-node ${selected ? 'is-selected' : ''} ${editing ? 'is-editing' : ''}`}
+      className={`mermaid-node ${selected ? 'is-selected' : ''} ${editing ? 'is-editing' : ''} ${!isEditable ? 'is-readonly' : ''} ${isScrollableDiagram ? 'is-scrollable' : ''}`}
+      onPointerDown={(event: React.PointerEvent<HTMLDivElement>) => {
+        pointerStartRef.current = { x: event.clientX, y: event.clientY };
+        movedDuringPointerRef.current = false;
+      }}
+      onPointerMove={(event: React.PointerEvent<HTMLDivElement>) => {
+        if (!pointerStartRef.current) {
+          return;
+        }
+        const dx = event.clientX - pointerStartRef.current.x;
+        const dy = event.clientY - pointerStartRef.current.y;
+        if (dx * dx + dy * dy > 64) {
+          movedDuringPointerRef.current = true;
+        }
+      }}
       onClick={(event: any) => {
-        if (!editing && !(event.target as HTMLElement).closest('.mermaid-node__editor')) {
+        const target = event.target as HTMLElement;
+        if (movedDuringPointerRef.current) {
+          movedDuringPointerRef.current = false;
+          return;
+        }
+        if (
+          target.closest('.mermaid-node__editor') ||
+          target.closest('.mermaid-node__actions') ||
+          target.closest('.media-lightbox')
+        ) {
+          return;
+        }
+        if (!editor.isEditable) {
+          if (svg) {
+            event.preventDefault();
+            event.stopPropagation();
+            setLightboxOpen(true);
+          }
+          return;
+        }
+        if (!editing) {
           setIsActive(true);
           setEditing(true);
         }
@@ -225,7 +361,7 @@ function MermaidBlockView({ editor, getPos, node, selected, updateAttributes }: 
         <div className="mermaid-node__placeholder" style={placeholderStyle}>
           <span className="mermaid-node__placeholder-label">Mermaid</span>
         </div>
-      ) : editing ? (
+      ) : editing && isEditable ? (
         <div className="live-preview-block mermaid-node__editor">
           <HighlightedTextarea
             autoFocus
@@ -234,13 +370,17 @@ function MermaidBlockView({ editor, getPos, node, selected, updateAttributes }: 
             inputClassName="live-preview-block__textarea mermaid-node__textarea"
             minHeight={180}
             onBlur={() => {
-              updateAttributes({ code: draft });
+              if (editor.isEditable) {
+                updateAttributes({ code: draft });
+              }
               setEditing(false);
             }}
             onChange={setDraft}
             onKeyDown={(event) => {
               if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                updateAttributes({ code: draft });
+                if (editor.isEditable) {
+                  updateAttributes({ code: draft });
+                }
                 setEditing(false);
               }
 
@@ -250,7 +390,7 @@ function MermaidBlockView({ editor, getPos, node, selected, updateAttributes }: 
                 return;
               }
 
-              if (event.key === 'Backspace' && !draft.trim()) {
+              if (event.key === 'Backspace' && !draft.trim() && editor.isEditable) {
                 const position = typeof getPos === 'function' ? getPos() : null;
                 if (typeof position === 'number') {
                   event.preventDefault();
@@ -266,7 +406,9 @@ function MermaidBlockView({ editor, getPos, node, selected, updateAttributes }: 
                 nodeSize: node.nodeSize,
                 textLength: draft.length,
                 commit: () => {
-                  updateAttributes({ code: draft });
+                  if (editor.isEditable) {
+                    updateAttributes({ code: draft });
+                  }
                   setEditing(false);
                 },
               });
@@ -288,15 +430,46 @@ function MermaidBlockView({ editor, getPos, node, selected, updateAttributes }: 
       ) : error ? (
         <div className="node-card__error">{error}</div>
       ) : svg ? (
-        <div
-          className="mermaid-node__preview"
-          dangerouslySetInnerHTML={{ __html: svg }}
-          ref={previewRef}
-          style={previewStyle}
-        />
+        <>
+          <div className="mermaid-node__actions" contentEditable={false}>
+            <button
+              aria-label={zoomLabel}
+              className="mermaid-node__action-btn"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setLightboxOpen(true);
+              }}
+              onMouseDown={(event) => event.preventDefault()}
+              title={zoomLabel}
+              type="button"
+            >
+              <svg aria-hidden="true" fill="none" height="15" viewBox="0 0 16 16" width="15">
+                <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
+                <path
+                  d="M10.5 10.5L14 14M7 5V9M5 7H9"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeWidth="1.5"
+                />
+              </svg>
+            </button>
+          </div>
+          <div
+            className="mermaid-node__preview"
+            dangerouslySetInnerHTML={{ __html: svg }}
+            ref={previewRef}
+            style={previewStyle}
+          />
+        </>
       ) : (
         <div className="mermaid-node__empty">Mermaid</div>
       )}
+      <MediaLightbox
+        content={lightboxContent}
+        onClose={() => setLightboxOpen(false)}
+        open={lightboxOpen}
+      />
     </NodeViewWrapper>
   );
 }
@@ -304,6 +477,7 @@ function MermaidBlockView({ editor, getPos, node, selected, updateAttributes }: 
 export default memo(MermaidBlockView, (prevProps, nextProps) => {
   return (
     prevProps.selected === nextProps.selected &&
-    prevProps.node.attrs.code === nextProps.node.attrs.code
+    prevProps.node.attrs.code === nextProps.node.attrs.code &&
+    prevProps.editor.isEditable === nextProps.editor.isEditable
   );
 });

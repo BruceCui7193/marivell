@@ -644,12 +644,218 @@ async function main(): Promise<void> {
       overlay.remove();
       shell.remove();
     }
+
+    // -----------------------------------------------------------------------
+    // 5. Mermaid readable width, MediaLightbox zoom/exit, ContextMenu symmetry,
+    //    and reading-mode guards (Mermaid / Footnote / Math)
+    // -----------------------------------------------------------------------
+    section('mermaid zoom, lightbox, context menu symmetry, and read-only guards');
+    {
+      const { default: MediaLightbox, extractSvgIntrinsicSize } = await import(
+        '../../src/renderer/components/MediaLightbox'
+      );
+      const { computeReadableMermaidWidth } = await import(
+        '../../src/renderer/editor/node-views/MermaidBlockView'
+      );
+      const { default: ContextMenu } = await import('../../src/renderer/components/ContextMenu');
+      const { Editor } = await import('@tiptap/core');
+      const { createEditorExtensions } = await import(
+        '../../src/renderer/editor/create-editor-extensions'
+      );
+
+      // SVG intrinsic size parsing & readable width computation
+      const wideSvg = '<svg viewBox="0 0 2200 420" width="100%" style="max-width: 2200px;"><g/></svg>';
+      const parsed = extractSvgIntrinsicSize(wideSvg);
+      assert(
+        'extractSvgIntrinsicSize reads viewBox width and height',
+        parsed?.width === 2200 && parsed?.height === 420,
+        JSON.stringify(parsed),
+      );
+      const desktopWide = computeReadableMermaidWidth(2200, 1080, false);
+      assert(
+        'ultra-wide Mermaid on desktop expands beyond container for legibility',
+        desktopWide.scrollable && desktopWide.widthPx > 1080 && desktopWide.widthPx >= 1500,
+        JSON.stringify(desktopWide),
+      );
+      const mobileWide = computeReadableMermaidWidth(2200, 355, true);
+      assert(
+        'ultra-wide Mermaid on mobile expands for readable horizontal scrolling',
+        mobileWide.scrollable && mobileWide.widthPx > 1200,
+        JSON.stringify(mobileWide),
+      );
+      const narrowDiagram = computeReadableMermaidWidth(420, 1080, false);
+      assert(
+        'normal narrow Mermaid stays natural width without horizontal scroll',
+        !narrowDiagram.scrollable && narrowDiagram.widthPx === 420,
+        JSON.stringify(narrowDiagram),
+      );
+
+      // MediaLightbox zoom controls and smooth exit animation
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const r = ReactDOMClient.createRoot(host);
+      let lightboxCloseCount = 0;
+      await act(async () => {
+        r.render(
+          React.createElement(MediaLightbox, {
+            open: true,
+            content: { kind: 'svg', svgMarkup: wideSvg, title: 'Mermaid' },
+            onClose: () => {
+              lightboxCloseCount += 1;
+            },
+          }),
+        );
+      });
+      await act(async () => {
+        await wait(45);
+      });
+      const lb = document.body.querySelector<HTMLElement>('.media-lightbox');
+      assert('MediaLightbox mounts with svg canvas', Boolean(lb?.querySelector('.media-lightbox__svg-canvas svg')));
+      const percentBefore = lb?.querySelector('.media-lightbox__percent')?.textContent;
+      const zoomInBtn = lb?.querySelectorAll<HTMLButtonElement>('.media-lightbox__btn')[2];
+      await act(async () => {
+        zoomInBtn?.click();
+      });
+      const percentAfter = lb?.querySelector('.media-lightbox__percent')?.textContent;
+      assert('MediaLightbox zoom-in button increases zoom percentage', percentAfter !== percentBefore, `${percentBefore} -> ${percentAfter}`);
+
+      // Android back event closes MediaLightbox
+      const backEvent = new dom.window.Event('marivell:android-back', { cancelable: true });
+      window.dispatchEvent(backEvent);
+      assert('MediaLightbox intercepts Android back button and calls onClose', backEvent.defaultPrevented && lightboxCloseCount === 1);
+
+      await act(async () => {
+        r.render(
+          React.createElement(MediaLightbox, {
+            open: false,
+            content: null,
+            onClose: () => {},
+          }),
+        );
+      });
+      assert('MediaLightbox plays .is-closing exit animation', Boolean(document.body.querySelector('.media-lightbox.is-closing')));
+      await act(async () => {
+        await wait(230);
+      });
+      assert('MediaLightbox unmounts after exit animation', !document.body.querySelector('.media-lightbox'));
+
+      // Verify clicking close button inside portal does NOT bubble up to parent wrapper onClick
+      let parentClickCount = 0;
+      let portalOpen = true;
+      function LightboxParentHarness({ open }: { open: boolean }) {
+        return React.createElement(
+          'div',
+          {
+            className: 'parent-wrapper',
+            onClick: () => {
+              parentClickCount += 1;
+            },
+          },
+          React.createElement(MediaLightbox, {
+            open,
+            content: { kind: 'svg', svgMarkup: wideSvg, title: 'Mermaid' },
+            onClose: () => {
+              portalOpen = false;
+            },
+          }),
+        );
+      }
+      await act(async () => {
+        r.render(React.createElement(LightboxParentHarness, { open: true }));
+      });
+      await act(async () => {
+        await wait(45);
+      });
+      await act(async () => {
+        document.body.querySelector<HTMLButtonElement>('.media-lightbox__close')?.click();
+      });
+      assert(
+        'MediaLightbox close click stops React portal propagation to parent NodeView',
+        portalOpen === false && parentClickCount === 0,
+        `portalOpen=${portalOpen}, parentClickCount=${parentClickCount}`,
+      );
+      await act(async () => {
+        r.render(React.createElement(LightboxParentHarness, { open: false }));
+      });
+      await act(async () => {
+        await wait(230);
+      });
+
+      // ContextMenu closing clone does not force enabled items to disabled gray state
+      await act(async () => {
+        r.render(
+          React.createElement(ContextMenu, {
+            menu: {
+              id: 42,
+              x: 80,
+              y: 80,
+              items: [
+                { id: 'copy', label: 'Copy', onSelect: () => {} },
+                { id: 'cut', label: 'Cut', disabled: true, onSelect: () => {} },
+              ],
+            },
+            onClose: () => {},
+          }),
+        );
+      });
+      await act(async () => {
+        await wait(45);
+      });
+      await act(async () => {
+        r.render(React.createElement(ContextMenu, { menu: null, onClose: () => {} }));
+      });
+      const closingItems = document.body.querySelectorAll<HTMLButtonElement>('.context-menu.is-closing .context-menu__item');
+      assert(
+        'ContextMenu closing clone preserves enabled/disabled item state without graying out enabled items',
+        closingItems.length === 2 && closingItems[0].disabled === false && closingItems[1].disabled === true,
+        `len=${closingItems.length}, d0=${closingItems[0]?.disabled}, d1=${closingItems[1]?.disabled}`,
+      );
+      await act(async () => {
+        await wait(210);
+      });
+      assert('ContextMenu unmounts closing clone cleanly', !document.body.querySelector('.context-menu'));
+
+      await act(async () => {
+        r.unmount();
+      });
+      host.remove();
+
+      // Reading-mode guard on MathFocusDecoration (switching to readOnly drops .is-editing)
+      const editorHost = document.createElement('div');
+      document.body.appendChild(editorHost);
+      const editor = new Editor({
+        element: editorHost,
+        extensions: createEditorExtensions({}),
+        content: {
+          type: 'doc',
+          content: [
+            {
+              type: 'paragraph',
+              content: [
+                {
+                  type: 'inlineMath',
+                  attrs: { display: 'no', openDelim: '$', closeDelim: '$' },
+                  content: [{ type: 'text', text: 'x^2' }],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      editor.chain().setTextSelection(2).run();
+      assert('MathFocusDecoration marks formula .is-editing in editable mode', Boolean(editorHost.querySelector('.is-editing')));
+      editor.setEditable(false);
+      editor.view.dispatch(editor.state.tr);
+      assert('MathFocusDecoration clears .is-editing in read-only mode', !editorHost.querySelector('.is-editing'));
+      editor.destroy();
+      editorHost.remove();
+    }
   } finally {
     setMockUserAgent(origUA);
   }
 
   // -------------------------------------------------------------------------
-  // 5. CSS architectural & recent bugfix guardrails
+  // 6. CSS architectural & recent bugfix guardrails
   // -------------------------------------------------------------------------
   section('css architectural and recent bugfix guardrails');
   {
@@ -690,6 +896,19 @@ async function main(): Promise<void> {
     assert(
       'mobile search panel row sets min-width: 0 to avoid narrow viewport overflow',
       /:root\[data-mobile-layout='true'\] \.search-panel__row\s*\{[^}]*min-width:\s*0;/.test(mobileCss),
+    );
+    assert(
+      'context menu exit keyframe mirrors enter translateY(-6px) scale(0.96)',
+      /@keyframes contextMenuOut\s*\{[\s\S]*?transform:\s*translateY\(-6px\)\s+scale\(0\.96\)/.test(editorCss),
+    );
+    assert(
+      'liquid glass keeps translucent backdrop during enter/exit transitions',
+      /:root\[data-glass-effect='liquid'\]\s*:is\([\s\S]*?\.context-menu[\s\S]*?\):is\(\.is-entering,\s*\.is-closing\)\s*\{[^}]*backdrop-filter:\s*blur/.test(editorCss),
+    );
+    assert(
+      'reading mode blocks task-list checkbox pointer events and footnote input focus',
+      /\.editor-frame\.is-readonly\s+ul\[data-type='taskList'\][^}]*pointer-events:\s*none/.test(editorCss) &&
+        /\.editor-frame\.is-readonly\s+\.footnote-definition-node__label-input\s*\{[^}]*pointer-events:\s*none/.test(editorCss),
     );
   }
 

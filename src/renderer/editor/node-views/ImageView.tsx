@@ -13,6 +13,7 @@ import { isTouchInteraction } from '../../platform';
 import { translate, useAppLanguage } from '../../i18n';
 import { useMountedEnter } from '../../utils/use-mounted-enter';
 import Icon from '../../components/icons';
+import MediaLightbox from '../../components/MediaLightbox';
 
 const IMAGE_SHEET_EXIT_MS = 200;
 
@@ -84,9 +85,11 @@ function parseImageMarkdown(markdown: string): ParsedImageMarkdown | null {
 }
 
 function ImageView({ editor, extension, getPos, node, selected, updateAttributes }: NodeViewProps) {
-  useAppLanguage();
+  const appLanguage = useAppLanguage();
   const useMobileActionSheet = isTouchInteraction();
+  const [isEditable, setIsEditable] = useState(() => editor.isEditable);
   const [editing, setEditing] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetClosing, setSheetClosing] = useState(false);
   const sheetCloseTimerRef = useRef<number | null>(null);
@@ -109,6 +112,23 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
       title: node.attrs.title ? String(node.attrs.title) : null,
     }),
   );
+
+  useEffect(() => {
+    const syncEditable = () => {
+      const editableNow = editor.isEditable;
+      setIsEditable(editableNow);
+      if (!editableNow && editingRef.current) {
+        setEditing(false);
+      }
+    };
+    syncEditable();
+    editor.on('transaction', syncEditable);
+    editor.on('update', syncEditable);
+    return () => {
+      editor.off('transaction', syncEditable);
+      editor.off('update', syncEditable);
+    };
+  }, [editor]);
 
   useEffect(() => {
     if (editing) {
@@ -383,6 +403,19 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
               </div>
               <div className="mobile-more-sheet__body">
               <div className="mobile-more-sheet__actions">
+                {resolvedSource ? (
+                  <button
+                    className="mobile-sheet-row"
+                    onClick={() => {
+                      closeMobileSheet();
+                      setLightboxOpen(true);
+                    }}
+                    type="button"
+                  >
+                    <Icon name="search" />
+                    <span>{appLanguage === 'en' ? 'Zoom image' : '放大查看'}</span>
+                  </button>
+                ) : null}
                 {editor.isEditable ? (
                   <button
                     className="mobile-sheet-row"
@@ -426,20 +459,45 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
         )
       : null;
 
+  const zoomImageLabel = appLanguage === 'en' ? 'Zoom image' : '放大查看';
+  const lightboxContent = useMemo(
+    () =>
+      resolvedSource
+        ? {
+            kind: 'image' as const,
+            src: resolvedSource,
+            alt: String(node.attrs.alt ?? ''),
+            title: String(node.attrs.alt ?? '').trim() || undefined,
+          }
+        : null,
+    [node.attrs.alt, resolvedSource],
+  );
+
   return (
     <NodeViewWrapper
       as="span"
       ref={wrapperRef}
-      className={`image-node ${selected ? 'is-selected' : ''} ${editing ? 'is-editing' : ''}`}
+      className={`image-node ${selected ? 'is-selected' : ''} ${editing ? 'is-editing' : ''} ${!isEditable ? 'is-readonly' : ''}`}
       onClick={(event: any) => {
         const target = event.target as HTMLElement;
+        if (target.closest('.image-node__zoom-btn')) {
+          return;
+        }
         if (!editing && target.closest('.image-node__image, .image-node__placeholder')) {
           setIsActive(true);
+          if (!editor.isEditable) {
+            if (resolvedSource) {
+              event.preventDefault();
+              event.stopPropagation();
+              setLightboxOpen(true);
+            }
+            return;
+          }
           if (useMobileActionSheet) {
             event.preventDefault();
             event.stopPropagation();
             openMobileSheet();
-          } else if (editor.isEditable) {
+          } else {
             setEditing(true);
           }
         }
@@ -516,17 +574,49 @@ function ImageView({ editor, extension, getPos, node, selected, updateAttributes
           ) : null}
         </div>
       ) : (
-        <img
-          alt={String(node.attrs.alt ?? '')}
-          className="image-node__image"
-          decoding="async"
-          loading="lazy"
-          ref={imageRef}
-          src={resolvedSource}
-          title={node.attrs.title ?? undefined}
-        />
+        <>
+          {resolvedSource ? (
+            <button
+              aria-label={zoomImageLabel}
+              className="image-node__zoom-btn"
+              contentEditable={false}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setLightboxOpen(true);
+              }}
+              onMouseDown={(event) => event.preventDefault()}
+              title={zoomImageLabel}
+              type="button"
+            >
+              <svg aria-hidden="true" fill="none" height="14" viewBox="0 0 16 16" width="14">
+                <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
+                <path
+                  d="M10.5 10.5L14 14M7 5V9M5 7H9"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeWidth="1.5"
+                />
+              </svg>
+            </button>
+          ) : null}
+          <img
+            alt={String(node.attrs.alt ?? '')}
+            className="image-node__image"
+            decoding="async"
+            loading="lazy"
+            ref={imageRef}
+            src={resolvedSource}
+            title={node.attrs.title ?? undefined}
+          />
+        </>
       )}
       {mobileImageSheet}
+      <MediaLightbox
+        content={lightboxContent}
+        onClose={() => setLightboxOpen(false)}
+        open={lightboxOpen}
+      />
     </NodeViewWrapper>
   );
 }
@@ -536,6 +626,7 @@ export default memo(ImageView, (prevProps, nextProps) => {
     prevProps.selected === nextProps.selected &&
     prevProps.node.attrs.src === nextProps.node.attrs.src &&
     prevProps.node.attrs.alt === nextProps.node.attrs.alt &&
-    prevProps.node.attrs.title === nextProps.node.attrs.title
+    prevProps.node.attrs.title === nextProps.node.attrs.title &&
+    prevProps.editor.isEditable === nextProps.editor.isEditable
   );
 });

@@ -288,7 +288,7 @@ export default function ContextMenu({ menu, onClose }: ContextMenuProps) {
                   entry.disabled && 'is-disabled',
                   entry.danger && 'is-danger',
                 )}
-                disabled
+                disabled={Boolean(entry.disabled)}
                 tabIndex={-1}
                 type="button"
               >
