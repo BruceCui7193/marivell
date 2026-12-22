@@ -643,6 +643,21 @@ public class MarivellNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void minimizeApp(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                Activity activity = getActivity();
+                resolveAndRelease(call, new JSObject());
+                if (activity != null) {
+                    activity.moveTaskToBack(true);
+                }
+            } catch (Exception error) {
+                rejectAndRelease(call, "Unable to minimize app: " + error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
     public void exitApp(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             try {

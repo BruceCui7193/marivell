@@ -1,2 +1,2 @@
 export * from './runtime';
-export { exitAndroidApp, installPlatformBridge } from './install-bridge';
+export { exitAndroidApp, installPlatformBridge, minimizeAndroidApp } from './install-bridge';

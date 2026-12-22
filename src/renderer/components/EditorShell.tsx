@@ -21,7 +21,7 @@ import type { DocumentStats, EditorDocumentState } from '../App';
 import type { GlassEffect, ThemePalette } from '../theme';
 import Toolbar from './Toolbar';
 import MobileToolbar from './MobileToolbar';
-import { exitAndroidApp, isAndroidRuntime, isTouchInteraction, useIsMobileLayout } from '../platform';
+import { exitAndroidApp, isAndroidRuntime, isTouchInteraction, minimizeAndroidApp, useIsMobileLayout } from '../platform';
 import StatusBar from './StatusBar';
 import Sidebar from './Sidebar';
 import SourceEditor, { type SourceCursorInfo } from './SourceEditor';
@@ -6651,7 +6651,7 @@ export default function EditorShell({
       const hasUnsavedChanges = liveDirtyRef.current || document.dirty;
       if (!hasUnsavedChanges) {
         window.dispatchEvent(new CustomEvent('marivell:clear-recovery-draft'));
-        void exitAndroidApp();
+        void minimizeAndroidApp();
         return;
       }
 
@@ -6691,7 +6691,7 @@ export default function EditorShell({
               );
               if (saved) {
                 window.dispatchEvent(new CustomEvent('marivell:clear-recovery-draft'));
-                await exitAndroidApp();
+                await minimizeAndroidApp();
               }
             } finally {
               closePromptHandlingRef.current = false;

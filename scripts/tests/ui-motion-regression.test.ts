@@ -910,6 +910,30 @@ async function main(): Promise<void> {
       /\.editor-frame\.is-readonly\s+ul\[data-type='taskList'\][^}]*pointer-events:\s*none/.test(editorCss) &&
         /\.editor-frame\.is-readonly\s+\.footnote-definition-node__label-input\s*\{[^}]*pointer-events:\s*none/.test(editorCss),
     );
+    const nativePluginJava = readFileSync(
+      path.resolve(process.cwd(), 'android/app/src/main/java/com/marivell/editor/MarivellNativePlugin.java'),
+      'utf8',
+    );
+    const installBridgeTs = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/platform/install-bridge.ts'),
+      'utf8',
+    );
+    const editorShellTsx = readFileSync(
+      path.resolve(process.cwd(), 'src/renderer/components/EditorShell.tsx'),
+      'utf8',
+    );
+    assert(
+      'Android native plugin implements minimizeApp using moveTaskToBack(true) to preserve recents task',
+      /public void minimizeApp\(PluginCall call\)[\s\S]*?activity\.moveTaskToBack\(true\)/.test(nativePluginJava),
+    );
+    assert(
+      'Android back button fallback minimizes app to background instead of killing activity',
+      /if \(notPrevented && !canGoBack\)\s*\{\s*void minimizeAndroidApp\(\);/.test(installBridgeTs),
+    );
+    assert(
+      'EditorShell clean Android back minimizes app to preserve open document in recents',
+      /if \(!hasUnsavedChanges\)\s*\{[\s\S]*?void minimizeAndroidApp\(\);/.test(editorShellTsx),
+    );
   }
 
   console.log(`\n${'='.repeat(48)}`);

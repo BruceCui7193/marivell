@@ -104,6 +104,7 @@ export interface MarivellNativePlugin {
   getInitialDocument(): Promise<{ document: OpenedDocument | null }>;
   readClipboard(): Promise<{ text?: string; html?: string }>;
   writeClipboard(options: { text: string; html?: string }): Promise<{ written?: boolean }>;
+  minimizeApp(): Promise<void>;
   exitApp(): Promise<void>;
   addListener(
     eventName: 'documentOpened',

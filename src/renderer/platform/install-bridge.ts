@@ -101,6 +101,17 @@ function installVisualViewportVariables(): void {
   document.addEventListener('focusout', scheduleDelayedUpdate);
 }
 
+export async function minimizeAndroidApp(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) {
+    return;
+  }
+  try {
+    await MarivellNative.minimizeApp();
+  } catch {
+    await App.minimizeApp().catch(() => undefined);
+  }
+}
+
 export async function exitAndroidApp(): Promise<void> {
   if (!Capacitor.isNativePlatform()) {
     return;
@@ -129,7 +140,7 @@ function installAndroidBackButtonHandler(): void {
     const notPrevented = document.dispatchEvent(event);
 
     if (notPrevented && !canGoBack) {
-      void exitAndroidApp();
+      void minimizeAndroidApp();
     }
   }).catch(() => undefined);
 }
