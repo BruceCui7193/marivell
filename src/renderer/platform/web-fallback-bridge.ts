@@ -29,7 +29,7 @@ interface GitHubRelease {
   prerelease?: boolean;
 }
 
-const WEB_APP_VERSION = '2.0.0-beta.1';
+const WEB_APP_VERSION = '2.0.0-beta.2';
 
 function titleFromName(name: string): string {
   return name.replace(/\.(?:md|markdown|txt)$/i, '') || 'Untitled';
